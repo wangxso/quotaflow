@@ -142,7 +142,20 @@
       "followUpPullRequest": 157,
       "updatedAt": "2026-11-28T12:13:13Z",
       "url": "https://github.com/wangxso/mcarplay/actions/runs/46140575657"
+    },
+    "followUpMain": {
+      "headSha": "25ea99adcd41bb82125d4f88061e1fa8cf3c2d0c",
+      "androidCi": {
+        "runId": 46151427629,
+        "conclusion": "success"
+      },
+      "instrumentation": {
+        "runId": 46151427668,
+        "attempt": 2,
+        "conclusion": "success",
+        "url": "https://github.com/wangxso/mcarplay/actions/runs/46151427668"
+      }
     }
   },
-  "verificationBoundary": "The Robolectric 429 fix passed both pre-merge Android CI runs and the post-merge Android CI. Post-merge Instrumentation remained blocked by nested-virtualization crashes before test results; PR #157 addresses the crash-only RGP08 retry path separately."
+  "verificationBoundary": "The Robolectric 429 fix passed both pre-merge Android CI runs and the post-merge Android CI. Post-merge Instrumentation on 047cbbb was blocked by nested-virtualization crashes, and the follow-up 25ea99a main commit passed both Android CI and Instrumentation."
 }

@@ -33,7 +33,7 @@ macOS 当前通过 `com.quotaflow.dashboard` LaunchAgent 常驻，并由现有�
 
 `aa0a2b8` 的 post-merge Android CI 随后连续三次收到 Robolectric 下载 Maven Central 429，而 Instrumentation 正常通过。受控 PR #155 将 API 21/35 两个 `android-all-instrumented` 运行时改为 Gradle 预取到 `app/build/robolectric-runtime`，测试 JVM 通过 `robolectric.dependency.dir` 本地加载。修复提交 `6985739` 经 Dashboard App 批准并合并为 `047cbbb`，不再通过机械重跑掩盖依赖下载竞态。证据见 [Robolectric 预取记录](evidence/phase3-github-ci-robolectric-preload-2026-11-28.json)。
 
-随后 `047cbbb` 的 post-merge Instrumentation 暴露 RGP08 启动崩溃缺少内部重试。受控 PR #157 统一了 RGP07/RGP08 的 crash-only 判定，只在 `shortMsg=Process crashed` 且没有任何测试结论时重试一次，断言失败和超时仍立即失败。修复提交 `099ee2c` 经 Dashboard App 批准并合并为 `25ea99a`。证据见 [RGP08 重试记录](evidence/phase3-github-rgp08-crash-retry-2026-11-28.json)。
+随后 `047cbbb` 的 post-merge Instrumentation 暴露 RGP08 启动崩溃缺少内部重试。受控 PR #157 统一了 RGP07/RGP08 的 crash-only 判定，只在 `shortMsg=Process crashed` 且没有任何测试结论时重试一次，断言失败和超时仍立即失败。修复提交 `099ee2c` 经 Dashboard App 批准并合并为 `25ea99a`。该 merge commit 的 Android CI 通过，Instrumentation 在首次 guest system crash 后由新 runner 的第二次同 SHA attempt 通过。证据见 [RGP08 重试记录](evidence/phase3-github-rgp08-crash-retry-2026-11-28.json)。
 
 ## 视觉方向
 

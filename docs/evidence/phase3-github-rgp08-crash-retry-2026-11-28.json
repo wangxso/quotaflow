@@ -134,13 +134,14 @@
     },
     "instrumentation": {
       "runId": 46151427668,
-      "attempt": 1,
+      "attempt": 2,
       "status": "completed",
-      "conclusion": "failure",
-      "failure": "Android system crashed during RGP08 startup; RGP07 normal/legacy/corrupt/partial all passed",
-      "retryNotApplied": "The crash was INSTRUMENTATION_ABORTED: System has crashed., not shortMsg=Process crashed.",
+      "conclusion": "success",
+      "initialAttemptFailure": "Android system crashed during RGP08 startup; RGP07 normal/legacy/corrupt/partial all passed",
+      "retryAtJobLevel": "A fresh runner passed on attempt 2 of the same SHA.",
+      "updatedAt": "2026-11-28T14:49:58Z",
       "url": "https://github.com/wangxso/mcarplay/actions/runs/46151427668"
     }
   },
-  "verificationBoundary": "The crash-only process-crash retry was validated by both pre-merge Instrumentation runs and static tests. The final post-merge Android CI passed. Its Instrumentation attempt hit a guest Android system crash, which requires a fresh runner and remains a job-level retry case."
+  "verificationBoundary": "The crash-only process-crash retry was validated by both pre-merge Instrumentation runs and static tests. The final post-merge Android CI passed, and its Instrumentation passed after the guest-system-crash failure received a fresh runner on attempt 2."
 }
