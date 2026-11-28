@@ -13,10 +13,9 @@ bun run src/cli.ts dashboard --config quotaflow.config.json
 
 首个切片提供：
 
-- Overview：任务状态、事件流、Lane、仓库映射和 GitHub 指标。
-- Tasks：状态筛选、搜索、最近任务和完整任务详情。
-- 任务详情：attempt、实际模型、checkpoint、prompt、handoff、usage、预算租约、Worker Run 和事件时间线。
-- GitHub：最近 Gate 结果、阻断原因和同 HEAD CI rerun 记录。
+- 工作流总览展示任务入队、额度调度、受监督执行和检查点与结果。点击阶段可筛选任务。合并路径展示当前提交的检查、独立审查、人工确认，以及修复或审查任务如何回到队列。
+- 任务详情根据任务状态和活跃尝试标记当前阶段，显示等待原因、下一步和可用操作，并保留执行记录、检查点、提示词、交接笔记和事件时间线。
+- 合并门禁默认展示每个合并请求的最近记录，支持查看历史阻断原因、计划动作和同一提交的复跑记录。已生成的审查或修复任务可与其关联提交的门禁互相跳转。
 - Budgets：预算使用、余额、活跃租约和 Lane 配置。
 - 组合筛选：项目与时间范围作用于任务、事件和 GitHub 数据；Tasks 可再按 Lane 筛选，GitHub 可再按审查状态筛选，筛选偏好保存在本地浏览器。
 - 实时事件：`/api/events/stream` 通过 SSE 从 SQLite event cursor 增量推送任务和运行状态，断线后自动重连。

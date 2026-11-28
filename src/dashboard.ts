@@ -1,7 +1,10 @@
 import { randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import { TASK_STATUSES, type QuotaFlowConfig, type Task } from './domain';
-import type { TaskStore } from './store';
+import { MAX_ATTEMPTS_PER_TASK, type TaskStore } from './store';
 import { dashboardCss, dashboardHtml, dashboardJs } from './dashboard-assets';
+import { dashboardTaskPhase } from './dashboard-workflow';
+import { planGitHubActions, type GitHubGateRecord } from './github';
+import { taskIdForGitHubAction } from './github-materialize';
 import {
   dashboardRequestIdPattern,
   dashboardWorkerRuns,
@@ -157,6 +160,7 @@ function repositoryForTask(config: QuotaFlowConfig, task: Task): string {
 }
 
 function taskSummary(store: TaskStore, task: Task, config: QuotaFlowConfig) {
+  const attempts = store.attempts(task.id);
   return {
     id: task.id,
     title: task.title,
@@ -164,10 +168,11 @@ function taskSummary(store: TaskStore, task: Task, config: QuotaFlowConfig) {
     repoPath: task.repoPath,
     workspacePath: task.workspacePath,
     status: task.status,
+    workflowPhase: dashboardTaskPhase(task.status, attempts),
     priority: task.priority,
     critical: task.critical,
     accessMode: task.accessMode,
-    laneIds: [...new Set(store.attempts(task.id).map((attempt) => attempt.laneId))],
+    laneIds: [...new Set(attempts.map((attempt) => attempt.laneId))],
     checkpoint: task.checkpoint,
     nextWakeAt: task.nextWakeAt,
     createdAt: task.createdAt,
@@ -269,6 +274,15 @@ function overview(store: TaskStore, config: QuotaFlowConfig, repository?: string
   };
 }
 
+function dashboardGateActions(store: TaskStore, gate: GitHubGateRecord) {
+  if (gate.evaluation.reasons.some((reason) => reason.code === 'pull_not_open')) return [];
+  return planGitHubActions(gate.evaluation).actions.map((action) => ({
+    kind: action.kind,
+    reasonCodes: action.reasonCodes,
+    taskId: action.requiresHuman ? null : store.findTask(taskIdForGitHubAction(action.actionKey))?.id ?? null,
+  }));
+}
+
 function githubData(store: TaskStore, url: URL, repository?: string) {
   const limit = integer(url.searchParams.get('limit'), 'limit', 100, 1, 500);
   return {
@@ -282,6 +296,7 @@ function githubData(store: TaskStore, url: URL, repository?: string) {
         policyHash: gate.policyHash,
         status: gate.evaluation.status,
         evaluation: gate.evaluation,
+        nextActions: dashboardGateActions(store, gate),
         createdAt: gate.createdAt,
         updatedAt: gate.updatedAt,
       })),
@@ -735,10 +750,13 @@ function dashboardHandler(
       const task = store.findTask(taskId);
       if (!task) return json({ error: 'task_not_found' }, 404);
       const events = store.events(task.id);
+      const attempts = store.attempts(task.id);
       return json({
         generatedAt: Date.now(),
         task,
-        attempts: store.attempts(task.id),
+        attempts,
+        workflowPhase: dashboardTaskPhase(task.status, attempts),
+        attemptLimit: MAX_ATTEMPTS_PER_TASK,
         events,
         workerRuns: dashboardWorkerRuns(events, workerLogDirectory),
         usage: store.usageForTask(task.id),

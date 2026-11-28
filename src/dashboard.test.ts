@@ -5,6 +5,8 @@ import { join } from 'node:path';
 import { openDatabase } from './db';
 import type { QuotaFlowConfig } from './domain';
 import { startDashboardServer } from './dashboard';
+import { planGitHubActions, type GitHubPullSnapshot } from './github';
+import { taskIdForGitHubAction } from './github-materialize';
 import { TaskStore } from './store';
 
 function config(): QuotaFlowConfig {
@@ -112,6 +114,9 @@ test('dashboard serves a guarded local API, SSE and combined filters', async () 
     expect(pageHtml).toContain('<html lang="zh-CN">');
     expect(pageHtml).toContain('<title>QuotaFlow 工作台</title>');
     expect(pageHtml).toContain('<span>合并门禁</span>');
+    expect(pageHtml).toContain('任务流转');
+    expect(pageHtml).toContain('代码合并路径');
+    expect(pageHtml).toContain('id="task-phase-filter"');
     expect(pageHtml).toContain('全部执行通道');
     expect(pageHtml).toContain('最近任务');
     expect(pageHtml).toContain('id="time-filter"');
@@ -440,6 +445,76 @@ test('dashboard serves a guarded local API, SSE and combined filters', async () 
     server.stop(true);
     db.close();
     rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('dashboard reports actual task stages and links planned work to the same commit', async () => {
+  const db = openDatabase(':memory:');
+  const store = new TaskStore(db);
+  const settings = config();
+  const server = startDashboardServer(store, settings, { port: 0 });
+  const read = async (path: string) => {
+    const response = await fetch(new URL(path, server.url));
+    expect(response.status).toBe(200);
+    return response.json();
+  };
+  try {
+    const makeTask = (id: string) => store.createTask({
+      id, title: id, prompt: id, repoPath: settings.defaultRepo!,
+      workspacePath: join(settings.worktreeRoot, id), now: 100,
+    });
+    const task = makeTask('workflow-task');
+    const path = '/api/tasks/' + task.id;
+    expect(await read('/api/tasks')).toMatchObject({ items: [{ id: task.id, workflowPhase: 'queue' }] });
+    expect(store.reserve(task.id, [], 100)).toBeNull();
+    expect(await read(path)).toMatchObject({ workflowPhase: 'schedule', task: { status: 'waiting_quota' } });
+
+    const lane = {
+      ...settings.lanes[0]!,
+      windows: [{ key: 'test', remaining: 3, reserve: 0, observedAt: 100, resetAt: 10_000 }],
+    };
+    const first = store.reserve(task.id, [lane], 1100)!;
+    expect(await read(path)).toMatchObject({ workflowPhase: 'execute', task: { status: 'running' } });
+    store.beginCheckpoint(first.attempt.id, 'fixture', 0, 1200);
+    expect(await read(path)).toMatchObject({ workflowPhase: 'result', task: { status: 'running' } });
+    store.settle(first.attempt.id, 'a'.repeat(40), 'completed', 'fixture', 0, 1300);
+    expect(await read(path)).toMatchObject({ workflowPhase: 'result', task: { status: 'completed' } });
+
+    const blocked = makeTask('workflow-blocked');
+    const second = store.reserve(blocked.id, [lane], 1400)!;
+    store.block(blocked.id, 'process_stop_unverified', 1500, { attemptId: second.attempt.id });
+    expect(await read('/api/tasks/' + blocked.id)).toMatchObject({
+      workflowPhase: 'execute', task: { status: 'blocked' }, attempts: [{ id: second.attempt.id, stage: 'running' }],
+    });
+
+    const headSha = 'b'.repeat(40);
+    const snapshot: GitHubPullSnapshot = {
+      repository: 'owner/repo', number: 18, state: 'open', draft: false, mergeable: 'mergeable',
+      authorLogin: 'author', baseRef: 'main', headRef: 'quotaflow/fixture', baseSha: 'c'.repeat(40), headSha,
+      checks: [{ name: 'test', status: 'completed', conclusion: 'success', headSha, startedAt: null, completedAt: null }],
+      reviews: [],
+    };
+    const { gate } = store.ingestGitHubGate({ snapshot, deliveryId: 'workflow-review', eventType: 'pull_request' });
+    const action = planGitHubActions(gate.evaluation).actions[0]!;
+    expect(action.kind).toBe('independent_review');
+    const related = makeTask(taskIdForGitHubAction(action.actionKey));
+    const newerHead = 'd'.repeat(40);
+    store.ingestGitHubGate({
+      snapshot: { ...snapshot, headSha: newerHead, checks: [{ ...snapshot.checks[0]!, headSha: newerHead }] },
+      deliveryId: 'workflow-new-head', eventType: 'pull_request',
+    });
+    store.ingestGitHubGate({
+      snapshot: { ...snapshot, state: 'closed', number: 19 }, deliveryId: 'workflow-closed', eventType: 'pull_request',
+    });
+    const github = await read('/api/github');
+    expect(github.gates).toEqual(expect.arrayContaining([
+      expect.objectContaining({ pullNumber: 18, headSha, nextActions: [{ kind: 'independent_review', reasonCodes: ['independent_review_missing'], taskId: related.id }] }),
+      expect.objectContaining({ pullNumber: 18, headSha: newerHead, nextActions: [{ kind: 'independent_review', reasonCodes: ['independent_review_missing'], taskId: null }] }),
+      expect.objectContaining({ pullNumber: 19, nextActions: [] }),
+    ]));
+  } finally {
+    server.stop(true);
+    db.close();
   }
 });
 
