@@ -58,7 +58,7 @@ jobs:
       - run: bun run build:standalone --target ${{ matrix.target }}
       - run: bun run smoke:standalone
       - if: runner.os == 'Windows'
-        run: bun test src/supervisor.test.ts
+        run: bun test --timeout 20000 src/supervisor.test.ts src/backup.test.ts
 
   wsl2:
     name: Ubuntu on WSL2 startup

@@ -29,7 +29,11 @@ function makeArchive(staging: string, archive: string, packageName: string, targ
     run([tar, '-czf', archive, '@archive.mtree'], staging);
     return;
   }
-  run(['tar', '-czf', archive, packageName], staging);
+  const macOS = process.platform === 'darwin';
+  run([
+    macOS ? '/usr/bin/tar' : 'tar', '-czf', archive,
+    ...(macOS ? ['--no-mac-metadata'] : []), packageName,
+  ], staging);
 }
 
 async function build(target: Target, notice: string) {
