@@ -24,7 +24,7 @@ bun run src/cli.ts backup create \
   --output "$HOME/Backups/quotaflow/state-2026-11-28.sqlite"
 ```
 
-备份使用 SQLite `VACUUM INTO` 生成事务一致的独立快照，可在 Dashboard 和 Webhook 运行时执行。创建过程使用同目录临时文件，完成完整性检查后才原子重命名。备份文件权限固定为 `0600`。
+备份使用 SQLite `VACUUM INTO` 生成事务一致的独立快照，可在 Dashboard 和 Webhook 运行时执行。创建过程使用同目录临时文件，完成完整性检查后才原子重命名。POSIX 文件权限为 `0600`，Windows 的访问权限由目标目录的 ACL 管理。
 
 输出包含：
 

@@ -76,6 +76,15 @@ macOS 当前通过 `com.quotaflow.dashboard` LaunchAgent 常驻，并由现有�
 - `POST /api/tasks/:id/actions`
 - `POST /api/github/actions`
 
+## 独立发行包与启动验证
+
+`bun run build:standalone` 生成当前平台的独立 CLI 和本地 Dashboard。`--target <平台-架构>` 可跨编译，`--all` 生成 macOS、Linux glibc 和 Windows 的六个 x64／arm64 归档。每个归档包含示例配置、构建信息和 Bun 许可说明，并附 SHA-256 校验文件。 [安装与验证指南](deployment/standalone.md)
+
+独立 Dashboard 通过自己的可执行文件启动 `worker once`。Windows 监督器从包内读取 PowerShell 和 C# 源码，在启动和恢复核验时写入独立临时目录。Windows 上的 Unix 归档显式设置可执行权限，macOS 生成的归档省略系统元数据。Ubuntu runner 验证修复了 `/proc` 中内核线程零值字段的处理，Windows 备份使用可写句柄确保 SQLite 文件可同步到磁盘。
+
+启动检查在仓库外解压归档，校验帮助、配置和 Dashboard 资源，再通过受控 `start` 执行本地任务。验收项包含 Git 检查点、Worker 退出码、零活跃进程的停止凭证，以及独立数据库的备份恢复。WSL2 检查在 Ubuntu 子系统内访问回环 Dashboard。 [启动验证证据](evidence/phase3-standalone-2026-11-28.json)
+
 ## 下一步
 
-1. 增加桌面发行和 Linux／Windows + WSL2 启动检查。
+1. 补齐跨平台服务自启动和升级迁移说明。
+2. 完成公开发行所需的项目授权条款与嵌入运行时 SBOM 和许可声明复核。

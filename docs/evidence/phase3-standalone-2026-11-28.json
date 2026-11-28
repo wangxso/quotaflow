@@ -1,0 +1,72 @@
+{
+  "recordedOn": "2026-11-28",
+  "version": "0.1.0",
+  "branch": "quotaflow/phase3-standalone",
+  "verifiedCommit": "ac885caddd1ec131f8ef90caa370ff2ff731104c",
+  "checks": [
+    "Archive checksum and contents",
+    "CLI help and example config validation",
+    "Loopback Dashboard health and embedded assets",
+    "Guarded Dashboard start and targeted Worker exit with code 0",
+    "Git checkpoint with the fixture output",
+    "Supervisor stop receipt with activeProcesses=0",
+    "SQLite snapshot integrity, SHA-256, and restore to a separate database"
+  ],
+  "local": {
+    "macOS": {
+      "version": "26.6.2",
+      "arch": "arm64",
+      "bun": "1.4.5+826ef2a6f",
+      "compiler": "Apple clang 21.0.0",
+      "commands": ["bun test", "bun run build", "bun run build:standalone --all", "bun run smoke:standalone"],
+      "tests": { "passed": 182, "skipped": 1, "failed": 0, "assertions": 897 },
+      "standalone": "passed"
+    },
+    "linux": {
+      "container": "quotaflow-linux-test:1.4.5",
+      "arch": "arm64",
+      "bun": "1.4.5+a7733435c",
+      "tests": { "passed": 182, "skipped": 1, "failed": 0, "assertions": 897 },
+      "macOSBuiltArchiveSmoke": "passed with Bun absent from child PATH"
+    },
+    "archiveDirectory": "dist/standalone/",
+    "archiveChecksumVerification": "6 of 6 passed"
+  },
+  "archives": [
+    { "name": "quotaflow-0.1.0-macos-arm64.tar.gz", "bytes": 37970486, "sha256": "2655efb58d46bfb5913858d68b1bc57b72afe01cba5753c17cef228fb283d921" },
+    { "name": "quotaflow-0.1.0-macos-x64.tar.gz", "bytes": 43568213, "sha256": "c885a294d60198fc6fd5aa9bf5d99499df5f77b70bae60c002368b1831ffc7eb" },
+    { "name": "quotaflow-0.1.0-linux-arm64.tar.gz", "bytes": 51230899, "sha256": "1d185053d4eedc863e2018898e3fe8937770ae767231217562f25df6f2acebb3" },
+    { "name": "quotaflow-0.1.0-linux-x64.tar.gz", "bytes": 51434259, "sha256": "3018cb3884951809dfd5708147cd98282852d27d344f5fac73c0090ac782cede" },
+    { "name": "quotaflow-0.1.0-windows-arm64.tar.gz", "bytes": 49136581, "sha256": "5e0751e2c75109d94e74b8a637d0fc03fc054efaa62338c6ac14cb7ea9d262cc" },
+    { "name": "quotaflow-0.1.0-windows-x64.tar.gz", "bytes": 54523483, "sha256": "b41dd4ee58f703ab5f54fe4b0d11603c3e27cf70563f3366702eaa1147b816fd" }
+  ],
+  "githubActions": {
+    "run": "https://github.com/wangxso/quotaflow/actions/runs/46160615071",
+    "result": "success",
+    "jobs": [
+      { "target": "macos-arm64", "runner": "macos-15", "id": 141026881710, "result": "success" },
+      { "target": "macos-x64", "runner": "macos-15-intel", "id": 141026881636, "result": "success" },
+      { "target": "linux-arm64", "runner": "ubuntu-24.04-arm", "id": 141026881672, "result": "success" },
+      { "target": "linux-x64", "runner": "ubuntu-24.04", "id": 141026881724, "result": "success" },
+      { "target": "windows-arm64", "runner": "windows-11-arm", "id": 141026881691, "result": "success" },
+      { "target": "windows-x64", "runner": "windows-2025", "id": 141026881705, "result": "success" },
+      { "target": "Ubuntu 24.04 WSL2 x64", "runner": "windows-2025", "id": 141026881339, "result": "success" }
+    ],
+    "wsl2Kernel": "6.18.58.1-microsoft-standard-WSL2",
+    "windowsSupervisorAndBackupTestsPerArchitecture": { "passed": 10, "skipped": 2, "failed": 0, "assertions": 30 }
+  },
+  "fixesVerified": [
+    "The standalone Dashboard reuses its executable to launch a Worker",
+    "The Windows Job Object launcher and recovery verifier load embedded guard sources",
+    "Linux accepts kernel threads with zero parent, process group, or session IDs",
+    "Windows-built Unix archives retain their executable bit",
+    "macOS-built archives omit AppleDouble metadata",
+    "Windows backup and restore flush their temporary SQLite files using a writable handle"
+  ],
+  "scope": {
+    "state": "Temporary repositories and databases",
+    "wsl2DashboardAccess": "Loopback within the Ubuntu subsystem",
+    "packages": "Local builds and CI verification",
+    "publicReleaseRemaining": "Project distribution terms and embedded-runtime SBOM and license review"
+  }
+}
