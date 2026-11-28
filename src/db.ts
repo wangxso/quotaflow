@@ -2,6 +2,8 @@ import { Database } from 'bun:sqlite';
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 
+export const CURRENT_SCHEMA_VERSION = 10;
+
 const usageSchema = `
   CREATE TABLE IF NOT EXISTS attempt_usage (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -185,12 +187,16 @@ export function openDatabase(file: string): Database {
   `);
   const version = db.query<{ user_version: number }, []>('PRAGMA user_version').get()?.user_version ?? 0;
   try {
-    if (version > 10) throw new Error(`Unsupported QuotaFlow database version ${version}`);
-    if (version < 10) {
+    if (version > CURRENT_SCHEMA_VERSION) {
+      throw new Error(`Unsupported QuotaFlow database version ${version}`);
+    }
+    if (version < CURRENT_SCHEMA_VERSION) {
       migrate(db, () => {
         const current = db.query<{ user_version: number }, []>('PRAGMA user_version').get()!.user_version;
-        if (current > 10) throw new Error(`Unsupported QuotaFlow database version ${current}`);
-        if (current === 10) return;
+        if (current > CURRENT_SCHEMA_VERSION) {
+          throw new Error(`Unsupported QuotaFlow database version ${current}`);
+        }
+        if (current === CURRENT_SCHEMA_VERSION) return;
         if (current < 1) {
           db.exec(schema);
         } else {
@@ -207,7 +213,7 @@ export function openDatabase(file: string): Database {
           if (current < 9) db.run("ALTER TABLE tasks ADD COLUMN access_mode TEXT NOT NULL DEFAULT 'write'");
           if (current < 10) db.exec(githubCiRerunSchema);
         }
-        db.run('PRAGMA user_version = 10');
+        db.run(`PRAGMA user_version = ${CURRENT_SCHEMA_VERSION}`);
       });
     }
     return db;

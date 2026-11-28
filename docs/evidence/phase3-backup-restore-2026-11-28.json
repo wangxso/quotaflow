@@ -1,0 +1,57 @@
+{
+  "recordedOn": "2026-11-28",
+  "kind": "phase3-sqlite-backup-restore",
+  "environment": {
+    "host": "macOS 26.6.2 arm64",
+    "bun": "1.4.5",
+    "schemaVersion": 10
+  },
+  "onlineBackup": {
+    "path": ".quotaflow/backups/phase3-online-20261128.sqlite",
+    "createdAt": "2026-11-28T15:01:59Z",
+    "servicesRunning": [
+      "com.quotaflow.dashboard",
+      "com.quotaflow.webhook"
+    ],
+    "bytes": 335872,
+    "sha256": "77a6d83e92e76fdcc47d8766831650e4ab93fb19d827a0b1a5c5289897bc1b80",
+    "integrity": "ok",
+    "counts": {
+      "tasks": 12,
+      "attempts": 2,
+      "events": 39,
+      "githubDeliveries": 157
+    },
+    "mode": "0600"
+  },
+  "restoreDrill": {
+    "target": "/tmp/quotaflow-restore-drill.quqL8o/state.sqlite",
+    "restoredFrom": ".quotaflow/backups/phase3-online-20261128.sqlite",
+    "integrity": "ok",
+    "restoredTaskCount": 12,
+    "mode": "0600",
+    "productionDatabaseReplaced": false
+  },
+  "safety": {
+    "onlineSnapshot": "SQLite VACUUM INTO",
+    "atomicInstall": true,
+    "sourceAndCopySha256Checked": true,
+    "existingBackupOverwrite": false,
+    "corruptBackupRejected": true,
+    "unknownSchemaRejected": true,
+    "restoreRequiresForce": true,
+    "previousDatabaseRetained": true
+  },
+  "verification": {
+    "backupTests": 3,
+    "cliIntegrationTests": 1,
+    "fullSuite": {
+      "passed": 182,
+      "skipped": 1,
+      "failed": 0,
+      "assertions": 897
+    },
+    "build": "passed"
+  },
+  "boundary": "The drill validates SQLite snapshots and atomic restore. Secrets, repositories, worktrees and provider credentials are outside the backup. Operators must stop Dashboard and Webhook services before using --force to replace a database."
+}

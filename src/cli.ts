@@ -7,6 +7,11 @@ import { fileURLToPath } from 'node:url';
 import { loadConfig } from './config';
 import { agentForLane } from './agent-factory';
 import { openDatabase } from './db';
+import {
+  createDatabaseBackup,
+  inspectDatabaseBackup,
+  restoreDatabaseBackup,
+} from './backup';
 import { TASK_STATUSES, type TaskStatus } from './domain';
 import { reserveNext } from './scheduler';
 import { TaskStore } from './store';
@@ -47,6 +52,9 @@ quotaflow task prepare <id> [--config <file>]
 quotaflow queue next [--config <file>]
 quotaflow worker once [--task-id <id>] [--config <file>]
 quotaflow worker recover [--config <file>]
+quotaflow backup create [--output <file>] [--config <file>]
+quotaflow backup inspect <file> [--config <file>]
+quotaflow backup restore <file> --force [--config <file>]
 quotaflow budget status [--config <file>]
 quotaflow budget audit [--limit <n>] [--config <file>]
 quotaflow dashboard [--host <loopback>] [--port <n>] [--config <file>]
@@ -127,6 +135,40 @@ async function main() {
       })),
     }, null, 2));
     return;
+  }
+
+  if (scope === 'backup') {
+    if (action === 'create') {
+      const output = option(rest, '--output');
+      if (rest.length > 0) throw new Error(`Unexpected backup create arguments: ${rest.join(' ')}`);
+      const timestamp = new Date().toISOString().replace(/[:.]/g, '-');
+      const destination =
+        output ?? join(dirname(config.database), 'backups', `quotaflow-${timestamp}.sqlite`);
+      const backupDb = openDatabase(config.database);
+      try {
+        console.log(JSON.stringify(createDatabaseBackup(backupDb, config.database, destination), null, 2));
+      } finally {
+        backupDb.close();
+      }
+      return;
+    }
+    if (action === 'inspect') {
+      const file = rest.shift();
+      if (!file || file.startsWith('--')) throw new Error('Expected a backup file');
+      if (rest.length > 0) throw new Error(`Unexpected backup inspect arguments: ${rest.join(' ')}`);
+      console.log(JSON.stringify(inspectDatabaseBackup(file), null, 2));
+      return;
+    }
+    if (action === 'restore') {
+      const force = flag(rest, '--force');
+      const file = rest.shift();
+      if (!file || file.startsWith('--')) throw new Error('Expected a backup file');
+      if (rest.length > 0) throw new Error(`Unexpected backup restore arguments: ${rest.join(' ')}`);
+      if (!force) throw new Error('backup restore requires --force after QuotaFlow services are stopped');
+      console.log(JSON.stringify(restoreDatabaseBackup(file, config.database, { force }), null, 2));
+      return;
+    }
+    throw new Error(`Unknown backup command ${action ?? '(missing)'}`);
   }
 
   const db = openDatabase(config.database);

@@ -22,6 +22,7 @@ bun run src/cli.ts dashboard --config quotaflow.config.json
 - 实时事件：`/api/events/stream` 通过 SSE 从 SQLite event cursor 增量推送任务和运行状态，断线后自动重连。
 - 受控任务操作：支持 `start`、`cancel` 和 `retry`，均要求明确确认；动作请求写入 `dashboard_action`，Worker 启动和退出写入独立生命周期事件。
 - 受控 GitHub 操作：配置 GitHub App、显式允许 Bot 批准并映射仓库后，可对 current-head 门禁执行 `approve` 或 `merge`。操作前重新拉取 PR，HEAD、分支或 fork 变化会中止；合并还会重新检查 CI、审查和 mergeable 状态。
+- 状态备份与恢复：`backup create` 可在服务运行时生成一致性 SQLite 快照，`backup inspect` 只读验证完整性、schema 和记录数，`backup restore --force` 在停机窗口内原子替换数据库并保留回滚副本。
 
 服务默认绑定 `127.0.0.1:8788`，不能通过 `--host` 绑定非回环地址。Dashboard 本身不执行模型。`start` 只为已到期且没有活跃 attempt 的 `queued` 或 `waiting_quota` 任务派生一次性 Worker 子进程。子进程通过 `worker once --task-id` 定向领取该任务，并重新检查 Lane、额度、预算和调度状态；条件不满足时停在 `waiting_quota`，不会绕过现有调度器。Dashboard 仅通过受控 GitHub 接口处理 Review 批准与 PR 合并，不开放配置修改。
 
@@ -77,4 +78,4 @@ macOS 当前通过 `com.quotaflow.dashboard` LaunchAgent 常驻，并由现有�
 
 ## 下一步
 
-1. 增加桌面发行、备份、恢复和 Linux／Windows + WSL2 启动检查。
+1. 增加桌面发行和 Linux／Windows + WSL2 启动检查。

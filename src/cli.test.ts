@@ -83,11 +83,51 @@ test('dashboard command is local-only and documented in help', async () => {
     const help = await cli(root, ['--help']);
     expect(help.stdout).toContain('quotaflow dashboard');
     expect(help.stdout).toContain('quotaflow worker once [--task-id <id>]');
+    expect(help.stdout).toContain('quotaflow backup create');
+    expect(help.stdout).toContain('quotaflow backup inspect <file>');
+    expect(help.stdout).toContain('quotaflow backup restore <file> --force');
     const remote = await cliResult(root, ['dashboard', '--host', '0.0.0.0', '--port', '8788']);
     expect(remote.exitCode).toBe(1);
     expect(remote.stderr).toContain('loopback');
   } finally {
     rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('creates, inspects and restores a database backup through the CLI', async () => {
+  const { root } = setup();
+  const backup = join(root, 'snapshot.sqlite');
+  try {
+    await cli(root, ['task', 'add', 'Before backup', '--repo', root]);
+    const created = JSON.parse((await cli(root, ['backup', 'create', '--output', backup])).stdout);
+    expect(created).toMatchObject({
+      path: backup,
+      schemaVersion: 10,
+      integrity: 'ok',
+      counts: { tasks: 1 },
+    });
+
+    await cli(root, ['task', 'add', 'After backup', '--repo', root]);
+    expect((await cli(root, ['task', 'list'])).stdout).toContain('After backup');
+
+    const rejected = await cliResult(root, ['backup', 'restore', backup]);
+    expect(rejected.exitCode).toBe(1);
+    expect(rejected.stderr).toContain('requires --force');
+
+    const restored = JSON.parse((await cli(root, ['backup', 'restore', backup, '--force'])).stdout);
+    expect(restored).toMatchObject({
+      path: join(root, '.quotaflow', 'state.sqlite'),
+      backup: { counts: { tasks: 1 } },
+    });
+    expect(restored.previousDatabase).toBeString();
+    const tasks = await cli(root, ['task', 'list']);
+    expect(tasks.stdout).toContain('Before backup');
+    expect(tasks.stdout).not.toContain('After backup');
+
+    const inspected = JSON.parse((await cli(root, ['backup', 'inspect', backup])).stdout);
+    expect(inspected).toMatchObject({ integrity: 'ok', counts: { tasks: 1 } });
+  } finally {
+    rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
   }
 });
 
