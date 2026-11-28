@@ -286,11 +286,13 @@ async function main() {
       const portText = option(rest, '--port') ?? '8788';
       const port = Number(portText);
       if (rest.length > 0) throw new Error(`Unexpected dashboard arguments: ${rest.join(' ')}`);
-      if (!Number.isInteger(port) || port < 1 || port > 65535) {
-        throw new Error('--port must be an integer between 1 and 65535');
+      if (!Number.isInteger(port) || port < 0 || port > 65535) {
+        throw new Error('--port must be an integer between 0 and 65535');
       }
       const absoluteConfigPath = resolve(configPath);
-      const cliEntrypoint = fileURLToPath(import.meta.url);
+      const workerCommand = Bun.isStandaloneExecutable
+        ? [process.execPath]
+        : [process.execPath, fileURLToPath(import.meta.url)];
       const workerLogDirectory = join(dirname(config.database), 'dashboard-workers');
       const githubWritesEnabled = Boolean(
         githubAppTokens
@@ -334,8 +336,7 @@ async function main() {
           const logFd = openSync(join(workerLogDirectory, `${requestId}.log`), 'a', 0o600);
           try {
             const child = Bun.spawn([
-              process.execPath,
-              cliEntrypoint,
+              ...workerCommand,
               'worker',
               'once',
               '--task-id',

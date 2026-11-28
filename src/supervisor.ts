@@ -3,10 +3,11 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { randomUUID } from 'node:crypto';
-import { fileURLToPath } from 'node:url';
 import { ProcessStopUnverifiedError } from './agent';
 import guardMacSource from './guard-macos.c' with { type: 'text' };
 import guardLinuxSource from './guard-linux.c' with { type: 'text' };
+import guardWindowsScript from '../poc/guard-win.ps1' with { type: 'text' };
+import guardWindowsSource from '../poc/GuardWin.cs' with { type: 'text' };
 
 export interface SupervisorStop {
   supervisorPid: number;
@@ -29,7 +30,6 @@ export interface SupervisorOptions {
   signal?: AbortSignal;
 }
 
-const guardScript = fileURLToPath(new URL('../poc/guard-win.ps1', import.meta.url));
 export const supervisorLaunchFile = 'launch.json';
 
 export function hasSupervisorEvidence(statusDir: string): boolean {
@@ -55,6 +55,21 @@ function stopReceipt(dir: string): SupervisorStop | null {
   return readJson<SupervisorStop>(join(dir, 'stopped.json'));
 }
 
+function prepareWindowsGuard() {
+  const buildDir = mkdtempSync(join(tmpdir(), 'quotaflow-guard-'));
+  const cleanup = () => rmSync(buildDir, { recursive: true, force: true, maxRetries: 3 });
+  try {
+    // PowerShell and Add-Type need real files outside Bun's embedded filesystem.
+    const script = join(buildDir, 'guard-win.ps1');
+    writeFileSync(script, guardWindowsScript);
+    writeFileSync(join(buildDir, 'GuardWin.cs'), guardWindowsSource);
+    return { args: ['-NoProfile', '-NonInteractive', '-File', script], cleanup };
+  } catch (error) {
+    cleanup();
+    throw error;
+  }
+}
+
 export function verifySupervisedStop(statusDir: string): SupervisorStop {
   const published = stopReceipt(statusDir);
   if (published) {
@@ -69,31 +84,31 @@ export function verifySupervisedStop(statusDir: string): SupervisorStop {
   if (!existsSync(join(statusDir, 'ready.json'))) {
     throw new Error('No supervisor launch evidence');
   }
-  const verification = spawnSync('powershell.exe', [
-    '-NoProfile',
-    '-NonInteractive',
-    '-File',
-    guardScript,
-  ], {
-    windowsHide: true,
-    timeout: 8_000,
-    stdio: 'ignore',
-    env: {
-      ...process.env,
-      QUOTAFLOW_GUARD_VERIFY: '1',
-      QUOTAFLOW_GUARD_STATUS: statusDir,
-    },
-  });
-  if (verification.error) throw verification.error;
-  if (verification.status !== 0) {
-    throw new Error(`Could not verify the old Windows Job Object (${verification.status ?? 'unknown'})`);
+  const { args, cleanup } = prepareWindowsGuard();
+  try {
+    const verification = spawnSync('powershell.exe', args, {
+      windowsHide: true,
+      timeout: 8_000,
+      stdio: 'ignore',
+      env: {
+        ...process.env,
+        QUOTAFLOW_GUARD_VERIFY: '1',
+        QUOTAFLOW_GUARD_STATUS: statusDir,
+      },
+    });
+    if (verification.error) throw verification.error;
+    if (verification.status !== 0) {
+      throw new Error(`Could not verify the old Windows Job Object (${verification.status ?? 'unknown'})`);
+    }
+    const verified = stopReceipt(statusDir);
+    if (!verified) throw new Error('The old Windows Job Object is still active');
+    if (verified.activeProcesses !== 0) {
+      throw new Error('Verified supervisor stop still reports active processes');
+    }
+    return verified;
+  } finally {
+    cleanup();
   }
-  const verified = stopReceipt(statusDir);
-  if (!verified) throw new Error('The old Windows Job Object is still active');
-  if (verified.activeProcesses !== 0) {
-    throw new Error('Verified supervisor stop still reports active processes');
-  }
-  return verified;
 }
 
 export function launchGuardedAppServer(
@@ -201,25 +216,33 @@ function launchCommandGuard(
 ) {
   if (process.platform === 'darwin') return launchMacGuard(command, cwd, statusDir, env, proxyStdio);
   if (process.platform === 'linux') return launchLinuxGuard(command, cwd, statusDir, env, proxyStdio);
-  recordLaunch(statusDir, 'windows_job');
-  return spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-File', guardScript], {
-    windowsHide: true,
-    cwd,
-    stdio: proxyStdio ? ['pipe', 'pipe', 'pipe'] : ['pipe', 'ignore', 'pipe'],
-    env: {
-      ...env,
-      QUOTAFLOW_GUARD_EXE: command[0],
-      QUOTAFLOW_GUARD_ARGS: JSON.stringify({ args: command.slice(1) }),
-      QUOTAFLOW_GUARD_CWD: cwd,
-      QUOTAFLOW_GUARD_STATUS: statusDir,
-      QUOTAFLOW_GUARD_OWNER: String(process.pid),
-      QUOTAFLOW_GUARD_CREATED_BY: String(Date.now()),
-      QUOTAFLOW_GUARD_JOB: `QuotaFlow-Phase0-${randomUUID()}`,
-      QUOTAFLOW_GUARD_VERIFY: '0',
-      QUOTAFLOW_GUARD_PROXY_STDIO: proxyStdio ? '1' : '0',
-      QUOTAFLOW_ATTEMPT_DIR: statusDir,
-    },
-  });
+  const { args, cleanup } = prepareWindowsGuard();
+  try {
+    recordLaunch(statusDir, 'windows_job');
+    const guard = spawn('powershell.exe', args, {
+      windowsHide: true,
+      cwd,
+      stdio: proxyStdio ? ['pipe', 'pipe', 'pipe'] : ['pipe', 'ignore', 'pipe'],
+      env: {
+        ...env,
+        QUOTAFLOW_GUARD_EXE: command[0],
+        QUOTAFLOW_GUARD_ARGS: JSON.stringify({ args: command.slice(1) }),
+        QUOTAFLOW_GUARD_CWD: cwd,
+        QUOTAFLOW_GUARD_STATUS: statusDir,
+        QUOTAFLOW_GUARD_OWNER: String(process.pid),
+        QUOTAFLOW_GUARD_CREATED_BY: String(Date.now()),
+        QUOTAFLOW_GUARD_JOB: `QuotaFlow-Phase0-${randomUUID()}`,
+        QUOTAFLOW_GUARD_VERIFY: '0',
+        QUOTAFLOW_GUARD_PROXY_STDIO: proxyStdio ? '1' : '0',
+        QUOTAFLOW_ATTEMPT_DIR: statusDir,
+      },
+    });
+    guard.once('close', cleanup);
+    return guard;
+  } catch (error) {
+    cleanup();
+    throw error;
+  }
 }
 
 export async function launchSupervised(
