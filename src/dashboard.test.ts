@@ -109,7 +109,10 @@ test('dashboard serves a guarded local API, SSE and combined filters', async () 
     expect(page.status).toBe(200);
     expect(page.headers.get('content-security-policy')).toContain("script-src 'self'");
     const pageHtml = await page.text();
-    expect(pageHtml).toContain('QuotaFlow Control Plane');
+    expect(pageHtml).toContain('<html lang="zh-CN">');
+    expect(pageHtml).toContain('<title>QuotaFlow 工作台</title>');
+    expect(pageHtml).toContain('<span>合并门禁</span>');
+    expect(pageHtml).toContain('全部执行通道');
     expect(pageHtml).toContain('最近任务');
     expect(pageHtml).toContain('id="time-filter"');
     expect(pageHtml).toContain('id="task-lane-filter"');
@@ -124,7 +127,10 @@ test('dashboard serves a guarded local API, SSE and combined filters', async () 
     expect(script.headers.get('content-type')).toContain('text/javascript');
     const scriptText = await script.text();
     expect(scriptText).toContain("$('#sidebar-recents')");
-    expect(scriptText).toContain("detailBlock('Worker runs'");
+    expect(scriptText).toContain("detailBlock('执行记录'");
+    expect(scriptText).toContain('"waiting_quota":"等待额度"');
+    expect(scriptText).toContain('"independent_review_missing":"缺少独立审查"');
+    expect(scriptText).toContain('"dashboard_worker_exited":"执行进程已退出"');
     expect(scriptText).toContain('quotaflow.dashboard.time');
     expect(scriptText).toContain('quotaflow.dashboard.lane');
     expect(scriptText).toContain('quotaflow.dashboard.review');

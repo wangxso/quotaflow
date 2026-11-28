@@ -1,49 +1,51 @@
+import { dashboardLabels } from './dashboard-labels';
+
 export const dashboardHtml = `<!doctype html>
 <html lang="zh-CN">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="dark">
-  <title>QuotaFlow Control Plane</title>
+  <title>QuotaFlow 工作台</title>
   <link rel="stylesheet" href="/assets/app.css">
 </head>
 <body>
   <div class="shell">
     <aside class="sidebar">
-      <a class="brand" href="#overview" aria-label="QuotaFlow Overview">
+      <a class="brand" href="#overview" aria-label="QuotaFlow 概览">
         <span class="brand-mark" aria-hidden="true"></span>
         <span>
           <strong>QuotaFlow</strong>
-          <small>Local workspace</small>
+          <small>本地工作台</small>
         </span>
       </a>
 
-      <p class="sidebar-section">Workspace</p>
-      <nav class="nav" aria-label="Dashboard">
+      <p class="sidebar-section">工作区</p>
+      <nav class="nav" aria-label="工作台导航">
         <button class="nav-item is-active" type="button" data-view="overview">
-          <span>Overview</span>
+          <span>概览</span>
         </button>
         <button class="nav-item" type="button" data-view="tasks">
-          <span>Tasks</span>
+          <span>任务</span>
         </button>
         <button class="nav-item" type="button" data-view="github">
-          <span>GitHub</span>
+          <span>合并门禁</span>
         </button>
         <button class="nav-item" type="button" data-view="budgets">
-          <span>Budgets</span>
+          <span>预算</span>
         </button>
       </nav>
 
       <section class="sidebar-recents" aria-labelledby="recent-task-label">
-        <p id="recent-task-label" class="sidebar-section">Recent tasks</p>
+        <p id="recent-task-label" class="sidebar-section">最近任务</p>
         <div id="sidebar-recents"></div>
       </section>
 
       <div class="sidebar-note">
         <span class="local-dot" aria-hidden="true"></span>
         <div>
-          <strong>Local control</strong>
-          <small>Guarded task and GitHub actions</small>
+          <strong>本地控制</strong>
+          <small>任务和合并操作需确认</small>
         </div>
       </div>
     </aside>
@@ -51,7 +53,7 @@ export const dashboardHtml = `<!doctype html>
     <main class="main">
       <header class="topbar">
         <div>
-          <h1 id="view-title">Overview</h1>
+          <h1 id="view-title">概览</h1>
           <p id="view-subtitle" class="view-subtitle">任务、门禁和资源状态的统一视图</p>
         </div>
         <div class="live-block">
@@ -71,7 +73,7 @@ export const dashboardHtml = `<!doctype html>
               <option value="30d">最近 30 天</option>
             </select>
           </label>
-          <span class="live-pill" data-state="connecting"><span aria-hidden="true"></span><b id="live-label">Connecting</b></span>
+          <span class="live-pill" data-state="connecting"><span aria-hidden="true"></span><b id="live-label">正在连接</b></span>
           <button id="refresh-button" class="icon-button" type="button" aria-label="刷新数据" title="刷新数据">↻</button>
           <small id="last-updated">等待数据</small>
         </div>
@@ -106,7 +108,7 @@ export const dashboardHtml = `<!doctype html>
         <section class="panel">
           <div class="panel-heading">
             <div>
-              <h2>Lane 与仓库</h2>
+              <h2>执行通道与仓库</h2>
             </div>
           </div>
           <div id="execution-map" class="execution-map"></div>
@@ -122,7 +124,7 @@ export const dashboardHtml = `<!doctype html>
             <div class="task-tools">
               <label class="search-field">
                 <span class="sr-only">搜索任务</span>
-                <input id="task-search" type="search" placeholder="搜索标题、ID 或仓库">
+                <input id="task-search" type="search" placeholder="搜索标题、编号或仓库">
               </label>
               <label class="select-field">
                 <span class="sr-only">状态筛选</span>
@@ -131,9 +133,9 @@ export const dashboardHtml = `<!doctype html>
                 </select>
               </label>
               <label class="select-field">
-                <span class="sr-only">Lane 筛选</span>
+                <span class="sr-only">执行通道筛选</span>
                 <select id="task-lane-filter">
-                  <option value="">全部 Lane</option>
+                  <option value="">全部执行通道</option>
                 </select>
               </label>
             </div>
@@ -158,7 +160,7 @@ export const dashboardHtml = `<!doctype html>
       </section>
 
       <section class="view" data-view-panel="github" aria-labelledby="view-title">
-        <div id="github-metrics" class="metrics metrics-compact" aria-label="GitHub 指标"></div>
+        <div id="github-metrics" class="metrics metrics-compact" aria-label="合并门禁指标"></div>
         <div class="overview-grid">
           <section class="panel panel-wide">
             <div class="panel-heading panel-heading-wrap">
@@ -179,8 +181,8 @@ export const dashboardHtml = `<!doctype html>
               <table class="data-table">
                 <thead>
                   <tr>
-                    <th>PR</th>
-                    <th>HEAD</th>
+                    <th>合并请求</th>
+                    <th>当前提交</th>
                     <th>状态</th>
                     <th>原因</th>
                     <th>更新时间</th>
@@ -190,13 +192,13 @@ export const dashboardHtml = `<!doctype html>
                 <tbody id="gate-table-body"></tbody>
               </table>
             </div>
-            <div id="gate-empty" class="empty-state" hidden>暂无 Gate 记录</div>
+            <div id="gate-empty" class="empty-state" hidden>暂无门禁记录</div>
           </section>
 
           <section class="panel">
             <div class="panel-heading">
               <div>
-                <h2>重跑记录</h2>
+                <h2>复跑记录</h2>
               </div>
             </div>
             <div id="rerun-list" class="event-stream"></div>
@@ -255,7 +257,7 @@ export const dashboardHtml = `<!doctype html>
 
   <dialog id="github-action-dialog" class="action-dialog" aria-labelledby="github-action-title">
     <form method="dialog" class="action-dialog-shell">
-      <h2 id="github-action-title">确认 GitHub 操作</h2>
+      <h2 id="github-action-title">确认仓库操作</h2>
       <p id="github-action-message"></p>
       <code id="github-action-target" class="github-action-target"></code>
       <label class="github-confirm-field">
@@ -378,7 +380,7 @@ h3 { margin-bottom: 5px; font-size: 14px; }
 .live-pill {
   display: inline-flex; align-items: center; gap: 7px; padding: 7px 10px;
   border: 1px solid rgba(119,224,181,0.28); color: var(--mint); background: var(--mint-dim);
-  font: 10px/1 var(--mono); text-transform: uppercase; letter-spacing: 0.1em;
+  font: 10px/1 var(--mono); white-space: nowrap;
 }
 .live-pill span { width: 6px; height: 6px; border-radius: 50%; background: var(--mint); box-shadow: 0 0 10px var(--mint); }
 .live-pill b { font-weight: 500; }
@@ -438,7 +440,7 @@ h3 { margin-bottom: 5px; font-size: 14px; }
 .status-running, .status-completed, .status-ready-for-human-merge { color: var(--mint); border-color: rgba(142,183,255,0.3); }
 .status-queued, .status-waiting-quota, .status-waiting-dependency, .status-waiting-human, .status-cancelling { color: var(--amber); border-color: rgba(240,184,107,0.3); }
 .status-failed, .status-blocked, .status-cancelled { color: var(--red); border-color: rgba(239,127,120,0.3); }
-.priority { color: var(--muted); font: 11px/1 var(--mono); }
+.priority { color: var(--muted); font: 11px/1 var(--mono); white-space: nowrap; }
 .event-stream { max-height: 300px; overflow: auto; }
 .event-item { display: grid; grid-template-columns: 8px minmax(0, 1fr); gap: 11px; padding: 13px 18px; border-bottom: 1px solid var(--line-soft); }
 .event-item:last-child { border-bottom: 0; }
@@ -501,6 +503,7 @@ h3 { margin-bottom: 5px; font-size: 14px; }
 .kv span:first-child { color: var(--faint); }
 .kv span:last-child { overflow-wrap: anywhere; }
 .prompt-box { max-height: 260px; overflow: auto; white-space: pre-wrap; color: #c8d5d3; font: 10px/1.55 var(--mono); }
+.prompt-box ul { margin: 4px 0 10px; padding-inline-start: 18px; }
 .timeline { display: grid; gap: 10px; }
 .timeline-item { padding-left: 13px; border-left: 1px solid var(--line); }
 .timeline-item strong { display: block; font: 10px/1.4 var(--mono); }
@@ -509,9 +512,11 @@ h3 { margin-bottom: 5px; font-size: 14px; }
 .worker-run { padding: 11px 0 0; border-top: 1px solid var(--line-soft); }
 .worker-run:first-child { padding-top: 0; border-top: 0; }
 .worker-run-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
-.worker-run-head strong { font: 10px/1.4 var(--mono); }
+.worker-run-head strong { font: 10px/1.4 var(--mono); overflow-wrap: anywhere; }
 .worker-run small { display: block; margin-top: 5px; color: var(--faint); font: 9px/1.5 var(--mono); overflow-wrap: anywhere; }
 .worker-run .secondary-button { margin-top: 9px; }
+.worker-run .error-banner { margin: 8px 0 0; }
+.worker-run summary { cursor: pointer; }
 .worker-log { margin-top: 9px; padding: 10px; border: 1px solid var(--line-soft); background: #080d10; }
 .action-bar { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 14px; }
 .primary-button, .secondary-button, .danger-button {
@@ -567,7 +572,9 @@ h3 { margin-bottom: 5px; font-size: 14px; }
   *, *::before, *::after { animation-duration: 0.01ms !important; scroll-behavior: auto !important; }
 }`;
 
-export const dashboardJs = `function storedPreference(key) {
+export const dashboardJs = `const labels = ${JSON.stringify(dashboardLabels)};
+
+function storedPreference(key) {
   try {
     return localStorage.getItem(key) || '';
   } catch {
@@ -599,14 +606,13 @@ const state = {
   eventSource: null,
   pendingAction: null,
   pendingGithubAction: null,
-  error: null,
 };
 
 const viewCopy = {
-  overview: ['Overview', '任务、门禁和资源状态的统一视图'],
-  tasks: ['Tasks', '检查队列、状态、优先级和运行模式'],
-  github: ['GitHub', '当前 HEAD 门禁、失败分类和 CI 复跑记录'],
-  budgets: ['Budgets', '预算窗口、Lane 和账户资源策略'],
+  overview: ['概览', '任务、门禁和资源状态的统一视图'],
+  tasks: ['任务', '查看队列、状态、优先级和运行模式'],
+  github: ['合并门禁', '查看当前提交的检查、审查和复跑记录'],
+  budgets: ['预算', '查看预算窗口、执行通道和账户资源策略'],
 };
 
 const $ = (selector) => document.querySelector(selector);
@@ -617,6 +623,10 @@ function element(tag, className, text) {
   if (className) node.className = className;
   if (text !== undefined && text !== null) node.textContent = String(text);
   return node;
+}
+
+function labelFor(dictionary, value, fallback = '未知状态') {
+  return Object.hasOwn(dictionary, value) ? dictionary[value] : fallback;
 }
 
 function matchesProject(repository) {
@@ -677,7 +687,7 @@ function countByStatus(tasks) {
 function setLiveState(value) {
   const pill = $('.live-pill');
   pill.dataset.state = value;
-  $('#live-label').textContent = value === 'live' ? 'Live' : value === 'offline' ? 'Reconnecting' : 'Connecting';
+  $('#live-label').textContent = value === 'live' ? '实时连接' : value === 'offline' ? '正在重连' : '正在连接';
 }
 
 function formatDate(value) {
@@ -712,10 +722,9 @@ function shortSha(value) {
 }
 
 function formatBytes(value) {
-  if (!Number.isFinite(Number(value))) return '—';
+  if (value === null || value === undefined) return '—';
   const bytes = Number(value);
-  if (bytes < 1024) return bytes + ' B';
-  return (bytes / 1024).toFixed(bytes < 10240 ? 1 : 0) + ' KiB';
+  return Number.isFinite(bytes) ? bytes.toLocaleString('zh-CN') + ' 字节' : '—';
 }
 
 function statusNode(status, label) {
@@ -723,21 +732,30 @@ function statusNode(status, label) {
   return element(
     'span',
     'status status-' + normalized.replaceAll('_', '-'),
-    label || normalized.replaceAll('_', ' '),
+    label ?? labelFor(labels.taskStatus, normalized),
   );
 }
 
-function setError(error) {
-  state.error = error instanceof Error ? error.message : error ? String(error) : null;
+function setError(message) {
   const banner = $('#error-banner');
-  banner.hidden = !state.error;
-  banner.textContent = state.error || '';
+  banner.hidden = !message;
+  banner.textContent = message || '';
+}
+
+class DashboardRequestError extends Error {}
+
+function requestError(body, status) {
+  return new DashboardRequestError(labelFor(labels.error, body?.error, '请求失败（状态码 ' + status + '）'));
+}
+
+function errorMessage(error, fallback) {
+  return error instanceof DashboardRequestError ? error.message : fallback;
 }
 
 async function api(path) {
   const response = await fetch(path, { headers: { accept: 'application/json' } });
   const body = await response.json().catch(() => ({}));
-  if (!response.ok) throw new Error(body.error || 'Request failed with ' + response.status);
+  if (!response.ok) throw requestError(body, response.status);
   return body;
 }
 
@@ -754,12 +772,12 @@ function showActionConfirmation(task, action) {
     action,
     requestId: requestId(),
   };
-  $('#action-dialog-title').textContent = cancel ? '取消任务' : start ? '启动 Worker' : '重试任务';
+  $('#action-dialog-title').textContent = cancel ? '取消任务' : start ? '启动执行' : '重试任务';
   $('#action-dialog-message').textContent = cancel
-    ? '将请求停止“' + task.title + '”。运行中的任务会先进入 cancelling，由 Worker 完成受监督停止。'
+    ? '将请求停止“' + task.title + '”。运行中的任务会先进入“取消中”，再由执行进程按监督流程停止。'
     : start
-      ? '将为“' + task.title + '”启动一次性 Worker。Worker 会重新检查 Lane、额度、预算和调度状态，只有实际可运行时才会调用 Agent。'
-      : '将把“' + task.title + '”重新加入队列。该操作不会直接启动 Agent。';
+      ? '将为“' + task.title + '”启动一次执行。执行进程会复核通道、额度、预算和调度状态，满足条件后才会调用代理。'
+      : '将把“' + task.title + '”重新加入队列。任务由调度器安排执行。';
   $('#action-dialog-confirm').textContent = cancel ? '确认取消' : start ? '确认启动' : '确认重试';
   $('#action-dialog-confirm').className = cancel ? 'danger-button' : 'primary-button';
   $('#action-dialog-confirm').disabled = false;
@@ -773,7 +791,7 @@ async function executePendingAction() {
   const pending = state.pendingAction;
   const session = state.session;
   if (!pending || !session) {
-    setError('Dashboard 会话不可用，请刷新后重试');
+    setError('工作台会话不可用，请刷新后重试');
     return;
   }
   const confirm = $('#action-dialog-confirm');
@@ -797,14 +815,14 @@ async function executePendingAction() {
       }),
     });
     const body = await response.json().catch(() => ({}));
-    if (!response.ok) throw new Error(body.message || body.error || '操作失败');
+    if (!response.ok) throw requestError(body, response.status);
     const taskDialogOpen = $('#task-dialog').open;
     $('#action-dialog').close();
     state.pendingAction = null;
     await refresh();
     if (taskDialogOpen) openTask(pending.task.id);
   } catch (error) {
-    errorBox.textContent = error instanceof Error ? error.message : '操作失败';
+    errorBox.textContent = errorMessage(error, '任务操作失败，请稍后重试');
     errorBox.hidden = false;
   } finally {
     confirm.disabled = false;
@@ -825,10 +843,10 @@ function showGithubActionConfirmation(gate, action) {
     requestId: requestId(),
   };
   const approve = action === 'approve';
-  $('#github-action-title').textContent = approve ? '提交 Bot 批准' : '合并 Pull Request';
+  $('#github-action-title').textContent = approve ? '提交机器人批准' : '合并请求确认';
   $('#github-action-message').textContent = approve
-    ? 'GitHub App 将为当前 HEAD 提交正式批准。执行前会重新读取 PR，HEAD 或 PR 状态变化会中止操作。'
-    : '将使用 merge commit 合并当前 HEAD。执行前会重新读取 PR、CI、审查和 mergeable 状态，任一条件变化都会中止操作。';
+    ? '仓库应用将正式批准当前提交。提交前会重新核对合并请求、当前提交和审查状态。'
+    : '将为当前提交创建合并提交。合并前会复核自动检查、审查结果和可合并状态。当前提交变化或未通过门禁时会停止。';
   $('#github-action-target').textContent = target;
   $('#github-action-input').value = '';
   $('#github-action-input').placeholder = target;
@@ -848,7 +866,7 @@ async function executeGithubAction() {
   const input = $('#github-action-input');
   const errorBox = $('#github-action-error');
   if (!pending || !session) {
-    errorBox.textContent = 'Dashboard 会话不可用，请刷新后重试';
+    errorBox.textContent = '工作台会话不可用，请刷新后重试';
     errorBox.hidden = false;
     return;
   }
@@ -880,15 +898,15 @@ async function executeGithubAction() {
       }),
     });
     const body = await response.json().catch(() => ({}));
-    if (!response.ok) throw new Error(body.message || body.error || 'GitHub 操作失败');
-    if (body.outcome?.status === 'failed') {
-      throw new Error(body.outcome.error || 'GitHub 操作失败');
+    if (!response.ok) throw requestError(body, response.status);
+    if (body?.outcome?.status === 'failed') {
+      throw new DashboardRequestError('该请求此前执行失败，请先核对仓库状态');
     }
     $('#github-action-dialog').close();
     state.pendingGithubAction = null;
     await refresh();
   } catch (error) {
-    errorBox.textContent = error instanceof Error ? error.message : 'GitHub 操作失败';
+    errorBox.textContent = errorMessage(error, '仓库操作失败，请先核对仓库状态');
     errorBox.hidden = false;
   } finally {
     confirm.disabled = false;
@@ -920,7 +938,7 @@ async function refresh() {
     if (!state.eventSource) connectEventStream();
     $('#last-updated').textContent = '更新于 ' + formatDate(overview.generatedAt);
   } catch (error) {
-    setError(error);
+    setError(errorMessage(error, '无法读取工作台数据，请刷新后重试'));
   } finally {
     button.disabled = false;
   }
@@ -965,14 +983,14 @@ function connectEventStream() {
       if (Number.isSafeInteger(ready.cursor)) state.lastEventId = ready.cursor;
       setLiveState('live');
     } catch {
-      setError('SSE ready message is invalid');
+      setError('实时连接的响应格式无效');
     }
   });
   source.addEventListener('events', (message) => {
     try {
       mergeLiveEvents(JSON.parse(message.data));
     } catch {
-      setError('SSE event payload is invalid');
+      setError('实时事件的内容格式无效');
     }
   });
   source.addEventListener('stream_error', () => setLiveState('offline'));
@@ -980,7 +998,7 @@ function connectEventStream() {
 }
 
 function mergeLiveEvents(events) {
-  if (!Array.isArray(events)) throw new Error('Invalid event list');
+  if (!Array.isArray(events)) throw new Error('事件列表格式无效');
   const byTask = new Map(state.tasks.map((task) => [task.id, task]));
   const recent = state.overview?.recentEvents || [];
   let changed = false;
@@ -1050,11 +1068,11 @@ function renderOverview() {
   const reruns = visibleReruns();
   const metrics = $('#metrics');
   metrics.replaceChildren(
-    metricCard('Active', counts.running || 0, (counts.cancelling || 0) + ' cancelling', 'mint'),
-    metricCard('Waiting', (counts.waiting_quota || 0) + (counts.waiting_dependency || 0) + (counts.waiting_human || 0), 'quota / dependency / human', 'amber'),
-    metricCard('Completed', counts.completed || 0, tasks.length + ' total tasks', 'blue'),
-    metricCard('Blocked', (counts.blocked || 0) + (counts.failed || 0), 'blocked or failed', 'red'),
-    metricCard('GitHub', gates.filter((gate) => gate.evaluation?.status === 'blocked').length, reruns.length + ' rerun claims', 'mint'),
+    metricCard('运行中', counts.running || 0, (counts.cancelling || 0) + ' 项正在取消', 'mint'),
+    metricCard('等待中', (counts.waiting_quota || 0) + (counts.waiting_dependency || 0) + (counts.waiting_human || 0), '等待额度、依赖或人工处理', 'amber'),
+    metricCard('已完成', counts.completed || 0, '共 ' + tasks.length + ' 项任务', 'blue'),
+    metricCard('受阻或失败', (counts.blocked || 0) + (counts.failed || 0), (counts.blocked || 0) + ' 项受阻 · ' + (counts.failed || 0) + ' 项失败', 'red'),
+    metricCard('合并受阻', gates.filter((gate) => gate.evaluation?.status === 'blocked').length, reruns.length + ' 条复跑记录', 'mint'),
   );
 
   const recents = $('#sidebar-recents');
@@ -1063,7 +1081,7 @@ function renderOverview() {
     const button = element('button', 'sidebar-recent');
     button.type = 'button';
     button.append(element('span', null, task.title));
-    button.append(element('small', null, task.status + ' · P' + task.priority));
+    button.append(element('small', null, labelFor(labels.taskStatus, task.status) + ' · 优先级 ' + task.priority));
     button.addEventListener('click', () => openTask(task.id));
     recents.append(button);
   });
@@ -1079,7 +1097,7 @@ function renderOverview() {
     copy.append(element('h3', 'task-title', task.title));
     copy.append(element('p', 'task-subline', task.repository + ' · ' + task.id));
     const end = element('div', 'task-row-end');
-    end.append(element('span', 'priority', 'P' + task.priority));
+    end.append(element('span', 'priority', '优先级 ' + task.priority));
     end.append(statusNode(task.status));
     row.append(copy, end);
     row.addEventListener('click', () => openTask(task.id));
@@ -1101,7 +1119,7 @@ function renderOverview() {
       const item = element('article', 'event-item');
       item.append(element('span', 'event-mark'));
       const copy = element('div');
-      copy.append(element('div', 'event-kind', event.kind));
+      copy.append(element('div', 'event-kind', labelFor(labels.eventKind, event.kind, '其他事件')));
       copy.append(element('div', 'event-title', event.taskTitle));
       copy.append(element('div', 'event-time', formatRelative(event.createdAt)));
       item.append(copy);
@@ -1122,7 +1140,9 @@ function renderOverview() {
   (state.overview.lanes || []).forEach((lane) => {
     const item = element('div', 'map-item');
     item.append(element('strong', null, lane.id));
-    item.append(element('small', null, lane.agent + ' / ' + lane.model + ' / ' + lane.provider));
+    item.append(element('small', null, [
+      labelFor(labels.agent, lane.agent, lane.agent), lane.model, labelFor(labels.provider, lane.provider, '未知接入方式'),
+    ].join(' · ')));
     map.append(item);
   });
 }
@@ -1135,7 +1155,7 @@ function populateStatusFilter() {
   all.value = '';
   select.append(all);
   [...new Set(visibleTasks().map((task) => task.status))].sort().forEach((status) => {
-    const option = element('option', null, status);
+    const option = element('option', null, labelFor(labels.taskStatus, status));
     option.value = status;
     select.append(option);
   });
@@ -1149,7 +1169,7 @@ function populateLaneFilter() {
     ...state.tasks.flatMap((task) => task.laneIds || []),
   ].filter(Boolean));
   select.replaceChildren();
-  const all = element('option', null, '全部 Lane');
+  const all = element('option', null, '全部执行通道');
   all.value = '';
   select.append(all);
   [...lanes].sort().forEach((lane) => {
@@ -1185,10 +1205,10 @@ function renderTasks() {
     const statusCell = element('td');
     statusCell.append(statusNode(task.status));
     const priorityCell = element('td', 'priority', task.priority);
-    const modeCell = element('td', 'mono', task.accessMode);
+    const modeCell = element('td', 'mono', labelFor(labels.accessMode, task.accessMode, '未知模式'));
     const updatedCell = element('td', 'mono', formatRelative(task.updatedAt));
     const actionCell = element('td');
-    const inspect = element('button', 'text-button', 'Inspect →');
+    const inspect = element('button', 'text-button', '查看详情 →');
     inspect.type = 'button';
     inspect.addEventListener('click', (event) => {
       event.stopPropagation();
@@ -1206,10 +1226,10 @@ function renderGithub() {
   const reruns = visibleReruns();
   const blocked = gates.filter((gate) => gate.evaluation?.status === 'blocked').length;
   $('#github-metrics').replaceChildren(
-    metricCard('Gates', gates.length, blocked + ' blocked', blocked ? 'amber' : 'mint'),
-    metricCard('Ready', gates.filter((gate) => gate.evaluation?.status === 'ready_for_human_merge').length, 'human merge required', 'mint'),
-    metricCard('Reruns', reruns.length, reruns.filter((rerun) => rerun.state === 'failed').length + ' failed', 'blue'),
-    metricCard('Requested', reruns.filter((rerun) => rerun.state === 'requested').length, 'same-head attempts', 'amber'),
+    metricCard('门禁记录', gates.length, blocked + ' 条受阻', blocked ? 'amber' : 'mint'),
+    metricCard('待人工合并', gates.filter((gate) => gate.evaluation?.status === 'ready_for_human_merge').length, '已通过门禁', 'mint'),
+    metricCard('检查复跑', reruns.length, reruns.filter((rerun) => rerun.state === 'failed').length + ' 次请求失败', 'blue'),
+    metricCard('已请求复跑', reruns.filter((rerun) => rerun.state === 'requested').length, '同一提交复跑', 'amber'),
   );
   const body = $('#gate-table-body');
   body.replaceChildren();
@@ -1217,21 +1237,24 @@ function renderGithub() {
     const row = element('tr');
     const actions = element('td', 'gate-actions');
     const writesEnabled = state.session?.githubRepositories?.includes(gate.repository);
+    const gateStatus = gate.evaluation?.status;
+    const reasons = (gate.evaluation?.reasons || [])
+      .map((reason) => labelFor(labels.gateReason, reason.code, '其他门禁原因'));
     row.append(
       element('td', 'mono', '#' + gate.pullNumber),
       element('td', 'mono', shortSha(gate.headSha)),
       element('td', null, ''),
-      element('td', null, (gate.evaluation?.reasons || []).map((reason) => reason.code).join(', ') || 'all checks passed'),
+      element('td', null, [...new Set(reasons)].join('、') || (gateStatus === 'ready_for_human_merge' ? '全部检查通过' : '—')),
       element('td', 'mono', formatRelative(gate.updatedAt)),
       actions,
     );
-    row.children[2].append(statusNode(gate.evaluation?.status === 'ready_for_human_merge' ? 'ready_for_human_merge' : 'blocked'));
+    row.children[2].append(statusNode(gateStatus, labelFor(labels.gateStatus, gateStatus)));
     if (
       reviewStatus(gate) === 'missing'
       && state.session?.githubActions?.includes('approve')
       && writesEnabled
     ) {
-      const approve = element('button', 'text-button', 'Bot 批准');
+      const approve = element('button', 'text-button', '机器人批准');
       approve.type = 'button';
       approve.addEventListener('click', () => showGithubActionConfirmation(gate, 'approve'));
       actions.append(approve);
@@ -1256,11 +1279,11 @@ function renderGithub() {
   reruns.slice(0, 10).forEach((rerun) => {
     const item = element('article', 'event-item');
     item.append(element('span', 'event-mark'));
-    const copy = element('div');
-    copy.append(element('div', 'event-kind', '#' + rerun.pullNumber + ' · run ' + rerun.runId));
-    copy.append(element('div', 'event-title', rerun.state + ' · requests ' + rerun.requestCount + ' · ' + shortSha(rerun.headSha)));
-    copy.append(element('div', 'event-time', formatRelative(rerun.updatedAt)));
-    item.append(copy);
+    const text = element('div');
+    text.append(element('div', 'event-kind', '#' + rerun.pullNumber + ' · 运行编号 ' + rerun.runId));
+    text.append(element('div', 'event-title', labelFor(labels.rerunState, rerun.state) + ' · 请求 ' + rerun.requestCount + ' 次 · ' + shortSha(rerun.headSha)));
+    text.append(element('div', 'event-time', formatRelative(rerun.updatedAt)));
+    item.append(text);
     list.append(item);
   });
   if (!list.children.length) list.append(element('div', 'empty-state', '暂无复跑记录'));
@@ -1273,10 +1296,10 @@ function renderBudgets() {
   const available = policies.reduce((sum, policy) => sum + Number(policy.available || 0), 0);
   const active = policies.reduce((sum, policy) => sum + Number(policy.activeLeases || 0), 0);
   $('#budget-cards').replaceChildren(
-    metricCard('Policies', policies.length, 'configured accounts', 'blue'),
-    metricCard('Used', used.toFixed(2), 'current estimate', 'amber'),
-    metricCard('Available', available.toFixed(2), 'after reserve', 'mint'),
-    metricCard('Active holds', active, 'attempt leases', 'red'),
+    metricCard('预算策略', policies.length, '已配置的账户', 'blue'),
+    metricCard('已用预算', used.toFixed(2), '按估算汇总', 'amber'),
+    metricCard('可用预算', available.toFixed(2), '已扣除预留额度', 'mint'),
+    metricCard('在用预算租约', active, '执行尝试占用', 'red'),
   );
 
   const list = $('#budget-list');
@@ -1284,14 +1307,14 @@ function renderBudgets() {
   policies.forEach((policy) => {
     const row = element('div', 'budget-row');
     const top = element('div', 'budget-top');
-    top.append(element('strong', null, policy.account + ' / ' + policy.unit));
-    top.append(element('span', null, Number(policy.used || 0).toFixed(2) + ' used'));
+    top.append(element('strong', null, policy.account + ' · ' + labelFor(labels.budgetUnit, policy.unit, policy.unit)));
+    top.append(element('span', null, '已用 ' + Number(policy.used || 0).toFixed(2)));
     const bar = element('progress', 'bar');
     bar.max = Math.max(1, Number(policy.limit || 0));
     bar.value = Math.max(0, Number(policy.used || 0));
     const meta = element('div', 'budget-meta');
-    meta.append(element('span', null, 'available ' + Number(policy.available || 0).toFixed(2)));
-    meta.append(element('span', null, 'limit ' + policy.limit + ' · reserve ' + policy.reserve));
+    meta.append(element('span', null, '可用 ' + Number(policy.available || 0).toFixed(2)));
+    meta.append(element('span', null, '上限 ' + policy.limit + ' · 预留 ' + policy.reserve));
     row.append(top, bar, meta);
     list.append(row);
   });
@@ -1302,14 +1325,14 @@ function renderBudgets() {
   lanes.forEach((lane) => {
     const item = element('article', 'event-item');
     item.append(element('span', 'event-mark'));
-    const copy = element('div');
-    copy.append(element('div', 'event-kind', lane.id));
-    copy.append(element('div', 'event-title', lane.agent + ' · ' + lane.model));
-    copy.append(element('div', 'event-time', lane.provider + ' · ' + lane.account + ' · ' + lane.slots + ' slot(s)'));
-    item.append(copy);
+    const text = element('div');
+    text.append(element('div', 'event-kind', lane.id));
+    text.append(element('div', 'event-title', labelFor(labels.agent, lane.agent, lane.agent) + ' · ' + lane.model));
+    text.append(element('div', 'event-time', labelFor(labels.provider, lane.provider, '未知接入方式') + ' · ' + lane.account + ' · 并发上限 ' + lane.slots));
+    item.append(text);
     laneList.append(item);
   });
-  if (!laneList.children.length) laneList.append(element('div', 'empty-state', '未配置 Lane'));
+  if (!laneList.children.length) laneList.append(element('div', 'empty-state', '未配置执行通道'));
 }
 
 function keyValue(container, label, value) {
@@ -1341,29 +1364,30 @@ async function openTask(taskId) {
     const grid = element('div', 'detail-grid');
 
     const facts = element('div');
-    keyValue(facts, 'Status', detail.task.status);
-    keyValue(facts, 'Priority', detail.task.priority);
-    keyValue(facts, 'Access', detail.task.accessMode);
-    keyValue(facts, 'Checkpoint', shortSha(detail.task.checkpoint));
-    keyValue(facts, 'Created', formatDate(detail.task.createdAt));
-    keyValue(facts, 'Updated', formatDate(detail.task.updatedAt));
-    grid.append(detailBlock('Task', facts));
+    keyValue(facts, '状态', labelFor(labels.taskStatus, detail.task.status));
+    keyValue(facts, '优先级', detail.task.priority);
+    keyValue(facts, '访问模式', labelFor(labels.accessMode, detail.task.accessMode, '未知模式'));
+    keyValue(facts, '检查点', shortSha(detail.task.checkpoint));
+    keyValue(facts, '创建时间', formatDate(detail.task.createdAt));
+    keyValue(facts, '更新时间', formatDate(detail.task.updatedAt));
+    grid.append(detailBlock('任务信息', facts));
 
     const attempts = element('div', 'timeline');
     (detail.attempts || []).slice().reverse().forEach((attempt) => {
       const item = element('div', 'timeline-item');
-      item.append(element('strong', null, '#' + attempt.id + ' ' + attempt.agent + ' / ' + attempt.stage));
+      item.append(element('strong', null, '#' + attempt.id + ' · '
+        + labelFor(labels.agent, attempt.agent, attempt.agent) + ' · ' + labelFor(labels.attemptStage, attempt.stage, '未知阶段')));
       item.append(element('small', null, attempt.model + ' · ' + formatDate(attempt.startedAt)));
       attempts.append(item);
     });
-    if (!attempts.children.length) attempts.append(element('small', null, '尚无尝试'));
-    grid.append(detailBlock('Attempts', attempts));
+    if (!attempts.children.length) attempts.append(element('small', null, '尚无执行尝试'));
+    grid.append(detailBlock('执行尝试', attempts));
 
     const workerRuns = element('div', 'worker-runs');
     (detail.workerRuns || []).forEach((run) => {
       const item = element('article', 'worker-run');
       const head = element('div', 'worker-run-head');
-      head.append(element('strong', null, run.state));
+      head.append(element('strong', null, '请求编号 ' + run.requestId));
       head.append(statusNode(
         run.state === 'exited'
           ? 'completed'
@@ -1372,24 +1396,29 @@ async function openTask(taskId) {
             : run.state === 'failed'
               ? 'failed'
               : 'queued',
-        run.state,
+        labelFor(labels.workerState, run.state),
       ));
       item.append(head);
       item.append(element(
         'small',
         null,
-        run.requestId
-          + ' · PID ' + (run.pid ?? '—')
-          + ' · exit ' + (run.exitCode ?? '—'),
+        '进程编号 ' + (run.pid ?? '—') + ' · 退出码 ' + (run.exitCode ?? '—'),
       ));
       item.append(element(
         'small',
         null,
-        'requested ' + formatOptionalDate(run.requestedAt)
-          + ' · started ' + formatOptionalDate(run.startedAt)
-          + ' · ended ' + formatOptionalDate(run.exitedAt),
+        '请求于 ' + formatOptionalDate(run.requestedAt)
+          + ' · 启动于 ' + formatOptionalDate(run.startedAt)
+          + ' · 退出于 ' + formatOptionalDate(run.exitedAt),
       ));
-      if (run.error) item.append(element('div', 'error-banner', run.error));
+      if (run.error) {
+        const diagnostic = element('details', 'error-banner');
+        diagnostic.append(
+          element('summary', null, '查看原始错误'),
+          element('pre', 'prompt-box worker-log', run.error),
+        );
+        item.append(diagnostic);
+      }
       if (run.logAvailable) {
         const log = element('pre', 'prompt-box worker-log');
         log.hidden = true;
@@ -1413,7 +1442,7 @@ async function openTask(taskId) {
             log.hidden = false;
             button.textContent = '刷新日志 · ' + formatBytes(response.bytes);
           } catch (error) {
-            log.textContent = error instanceof Error ? error.message : '日志读取失败';
+            log.textContent = errorMessage(error, '日志读取失败，请稍后重试');
             log.hidden = false;
           } finally {
             button.disabled = false;
@@ -1426,9 +1455,9 @@ async function openTask(taskId) {
       workerRuns.append(item);
     });
     if (!workerRuns.children.length) {
-      workerRuns.append(element('small', null, '尚无 Dashboard Worker 运行'));
+      workerRuns.append(element('small', null, '尚无执行记录'));
     }
-    grid.append(detailBlock('Worker runs', workerRuns));
+    grid.append(detailBlock('执行记录', workerRuns));
 
     const actions = element('div', 'action-bar');
     if (!['completed', 'cancelled'].includes(detail.task.status)) {
@@ -1447,28 +1476,37 @@ async function openTask(taskId) {
       ['queued', 'waiting_quota'].includes(detail.task.status)
       && state.session?.actions?.includes('start')
     ) {
-      const start = element('button', 'primary-button', '启动 Worker');
+      const start = element('button', 'primary-button', '启动执行');
       start.type = 'button';
       start.addEventListener('click', () => showActionConfirmation(detail.task, 'start'));
       actions.append(start);
     }
     const prompt = element('div', 'prompt-box', detail.task.prompt);
-    if (actions.children.length) grid.append(detailBlock('Actions', actions));
-    content.append(grid, detailBlock('Prompt', prompt));
+    if (actions.children.length) grid.append(detailBlock('任务操作', actions));
+    content.append(grid, detailBlock('任务提示词', prompt));
 
-    const handoff = element('div', 'prompt-box', detail.handoffNote?.note ? JSON.stringify(detail.handoffNote.note, null, 2) : '当前 checkpoint 没有 handoff 笔记');
-    content.append(detailBlock('Handoff', handoff));
+    const handoff = element('div', 'prompt-box');
+    const note = detail.handoffNote?.note;
+    for (const [key, title] of Object.entries(labels.handoffField)) {
+      if (!note?.[key]?.length) continue;
+      const entries = element('ul');
+      for (const entry of note[key]) entries.append(element('li', null, entry));
+      handoff.append(element('strong', null, title), entries);
+    }
+    if (!handoff.children.length) handoff.textContent = '当前检查点没有交接笔记';
+    content.append(detailBlock('交接笔记', handoff));
 
     const timeline = element('div', 'timeline');
     (detail.events || []).slice(-30).reverse().forEach((event) => {
       const item = element('div', 'timeline-item');
-      item.append(element('strong', null, event.kind));
+      item.append(element('strong', null, labelFor(labels.eventKind, event.kind, '其他事件')));
       item.append(element('small', null, formatDate(event.createdAt)));
       timeline.append(item);
     });
-    content.append(detailBlock('Events', timeline));
+    if (!timeline.children.length) timeline.append(element('small', null, '暂无事件'));
+    content.append(detailBlock('事件记录', timeline));
   } catch (error) {
-    content.replaceChildren(element('div', 'error-banner', error.message));
+    content.replaceChildren(element('div', 'error-banner', errorMessage(error, '无法读取任务详情，请稍后重试')));
   }
 }
 
