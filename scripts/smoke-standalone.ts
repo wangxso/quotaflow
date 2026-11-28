@@ -5,7 +5,7 @@ import { basename, join, resolve } from 'node:path';
 import type { DashboardWorkerRun } from '../src/dashboard-worker-logs';
 import type { Attempt, Task } from '../src/domain';
 import type { SupervisorStop } from '../src/supervisor';
-import { archiveName, executableName, hostTarget, releaseRoot, run, sha256 } from './standalone-artifact';
+import { archiveName, executableName, hostTarget, packageFiles, releaseRoot, run, sha256 } from './standalone-artifact';
 
 async function waitFor<T>(description: string, read: () => T | undefined | Promise<T | undefined>): Promise<T> {
   const deadline = Date.now() + 45_000;
@@ -71,8 +71,8 @@ async function startTaskFromDashboard(executable: string, root: string, configPa
       if (worker?.state === 'exited') return { ...detail, worker };
     });
     const log = await (await request(`${taskPath}/workers/${requestId}/log`)).json();
-    assert.equal(worker.exitCode, 0, log.text);
-    assert.equal(task.status, 'completed', log.text);
+    assert.equal(worker.exitCode, 0, worker.error ?? 'Dashboard Worker exited with an error');
+    assert.equal(task.status, 'completed', JSON.parse(log.text).error);
     assert.equal(attempts.length, 1);
     assert.ok(task.checkpoint);
     return { task, attempt: attempts[0]! };
@@ -96,9 +96,7 @@ try {
   run(['tar', '-xzf', archive, '-C', root], root);
   const folder = join(root, basename(archive, '.tar.gz'));
   const executable = join(folder, executableName(hostTarget));
-  assert.deepEqual(readdirSync(folder).sort(), [
-    'BUILD.json', 'BUN-LICENSE.md', 'README.md', executableName(hostTarget), 'quotaflow.config.example.json',
-  ].sort());
+  assert.deepEqual(readdirSync(folder).sort(), packageFiles(hostTarget).sort());
   assert.equal(JSON.parse(readFileSync(join(folder, 'BUILD.json'), 'utf8')).target, hostTarget);
   assert.match(run([executable, '--help'], root), /quotaflow dashboard/);
   run([executable, 'config', 'validate', '--config', join(folder, 'quotaflow.config.example.json')], root);
@@ -108,7 +106,11 @@ try {
   run(['git', 'init'], repo);
   run(['git', '-c', 'user.name=QuotaFlow', '-c', 'user.email=standalone@localhost', 'commit', '--allow-empty', '-m', 'Fixture'], repo);
   const command = process.platform === 'win32'
-    ? [join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'cmd.exe'), '/d', '/c', 'echo standalone fixture>standalone-result.txt']
+    ? [
+      join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe'),
+      '-NoProfile', '-NonInteractive', '-Command',
+      "Set-Content -LiteralPath 'standalone-result.txt' -Value 'standalone fixture' -Encoding ASCII",
+    ]
     : ['/bin/sh', '-c', "printf 'standalone fixture\\n' > standalone-result.txt"];
   const now = Date.now();
   const config = {

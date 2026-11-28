@@ -15,6 +15,10 @@ export function executableName(target: string): string {
   return target.startsWith('windows-') ? 'quotaflow.exe' : 'quotaflow';
 }
 
+export function packageFiles(target: string): string[] {
+  return ['BUILD.json', 'BUN-LICENSE.md', 'README.md', executableName(target), 'quotaflow.config.example.json'];
+}
+
 export function run(command: string[], cwd: string): string {
   const result = Bun.spawnSync(command, { cwd, stdin: 'ignore', windowsHide: true, timeout: 60_000 });
   const stdout = result.stdout.toString();

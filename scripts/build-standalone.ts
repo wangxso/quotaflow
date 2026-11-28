@@ -2,7 +2,7 @@ import { copyFileSync, mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync
 import { basename, join } from 'node:path';
 import { parseArgs } from 'node:util';
 import { version } from '../package.json';
-import { archiveName, executableName, hostTarget, releaseRoot, run, sha256 } from './standalone-artifact';
+import { archiveName, executableName, hostTarget, packageFiles, releaseRoot, run, sha256 } from './standalone-artifact';
 
 const targets = {
   'macos-arm64': 'bun-darwin-arm64',
@@ -14,6 +14,23 @@ const targets = {
 } as const;
 
 type Target = keyof typeof targets;
+
+function makeArchive(staging: string, archive: string, packageName: string, target: Target) {
+  if (process.platform === 'win32' && !target.startsWith('windows-')) {
+    // Windows file attributes cannot carry Unix execute bits into the archive.
+    const entries = packageFiles(target).map((name) => {
+      const mode = name === executableName(target) ? '0755' : '0644';
+      return `${packageName}/${name} type=file mode=${mode}`;
+    });
+    writeFileSync(join(staging, 'archive.mtree'), [
+      '#mtree', `${packageName} type=dir mode=0755`, ...entries, '',
+    ].join('\n'));
+    const tar = join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'tar.exe');
+    run([tar, '-czf', archive, '@archive.mtree'], staging);
+    return;
+  }
+  run(['tar', '-czf', archive, packageName], staging);
+}
 
 async function build(target: Target, notice: string) {
   const archive = archiveName(target);
@@ -27,7 +44,6 @@ async function build(target: Target, notice: string) {
       `--target=${targets[target]}`,
       `--outfile=${join(folder, executableName(target))}`,
       '--no-compile-autoload-dotenv', '--no-compile-autoload-bunfig',
-      ...(target.startsWith('windows-') ? ['--windows-title=QuotaFlow', `--windows-version=${version}`] : []),
     ], { cwd: staging, stdin: 'ignore', stdout: 'inherit', stderr: 'inherit' });
     if (await compiler.exited !== 0) throw new Error(`Standalone build failed for ${target}`);
 
@@ -42,7 +58,7 @@ async function build(target: Target, notice: string) {
     }, null, 2) + '\n');
 
     const stagedArchive = join(staging, archive);
-    run(['tar', '-czf', stagedArchive, '-C', staging, packageName], staging);
+    makeArchive(staging, stagedArchive, packageName, target);
     const checksum = `${await sha256(stagedArchive)}  ${archive}\n`;
     writeFileSync(`${stagedArchive}.sha256`, checksum);
     renameSync(stagedArchive, join(releaseRoot, archive));
