@@ -937,61 +937,10 @@ export class TaskStore {
         return null;
       }
 
-      const filters: LaneFilter[] = [];
-      const budgetByAccount = new Map(budgets.map((budget) => [budget.account, budget]));
-      const retryTimes: number[] = [];
-      const sorted = [...lanes].sort((a, b) => b.priority - a.priority || a.id.localeCompare(b.id));
-      for (const lane of sorted) {
-        let reason = '';
-        let budget: BudgetPolicy | undefined;
-        let budgetStatus: BudgetStatus | undefined;
-        const cooldown = this.db.query<{ until_ms: number }, [string]>(
-          'SELECT until_ms FROM cooldowns WHERE account = ?',
-        ).get(lane.account);
-        if (cooldown && cooldown.until_ms > now) {
-          reason = 'cooldown';
-          retryTimes.push(cooldown.until_ms);
-        }
-
-        const active = this.db.query<{ n: number }, [string]>(
-          "SELECT count(*) AS n FROM attempts WHERE account = ? AND stage <> 'done'",
-        ).get(lane.account)!.n;
-        if (!reason && active >= lane.slots) reason = 'slots';
-
-        budget = budgetByAccount.get(lane.account);
-        if (!reason && budget) {
-          budgetStatus = this.#budgetStatus(budget, now);
-          if (budgetStatus.used + budget.holdPerAttempt > budget.limit - budget.reserve) {
-            reason = 'budget';
-            if (budgetStatus.nextExpiryAt !== null) retryTimes.push(budgetStatus.nextExpiryAt);
-          }
-        }
-
-        if (!reason && lane.windows.length === 0) reason = 'UNKNOWN';
-        if (!reason) {
-          for (const window of lane.windows) {
-            if (window.remaining === null || window.observedAt > now || !Number.isFinite(window.resetAt)) {
-              reason = 'UNKNOWN';
-              break;
-            }
-            if (window.resetAt <= now || window.resetAt <= window.observedAt) {
-              reason = 'stale';
-              break;
-            }
-            const consumed = this.db.query<{ n: number }, [string, number, number]>(
-              "SELECT count(*) AS n FROM attempts WHERE account = ? AND stage = 'done' AND ended_at >= ? AND ended_at < ?",
-            ).get(lane.account, window.observedAt, window.resetAt)!.n;
-            const available = window.remaining - consumed - active;
-            if (available - (task.critical ? 0 : window.reserve) < 1) {
-              reason = 'quota';
-              break;
-            }
-          }
-        }
-
-        filters.push({ laneId: lane.id, reason: reason || 'eligible' });
-        if (reason) continue;
-
+      const selection = this.#selectLane(task, lanes, now, budgets);
+      const { filters } = selection;
+      if (selection.match) {
+        const { lane, budget, budgetStatus } = selection.match;
         const leaseToken = randomUUID();
         const inserted = this.db.run(
           `INSERT INTO attempts
@@ -1034,15 +983,97 @@ export class TaskStore {
         return { attempt: this.activeAttempt(taskId)!, filters };
       }
 
-      const allWaitingForCooldown = filters.length > 0 && filters.every((filter) =>
-        filter.reason === 'budget' || filter.reason === 'cooldown');
-      const retryAt = allWaitingForCooldown && retryTimes.length > 0
-        ? Math.max(now + 1000, Math.min(...retryTimes))
-        : now + 1000;
+      const retryAt = selection.retryAt;
       this.#updateStatus(taskId, 'waiting_quota', retryAt, now);
       this.#event(taskId, null, 'waiting_quota', { filters, retryAt, now });
       return null;
     }).immediate();
+  }
+
+  prepareWorkflowTask(taskId: string, lanes: LaneConfig[], now: number, budgets: BudgetPolicy[]): boolean {
+    return this.db.transaction(() => {
+      const task = this.getTask(taskId);
+      if ((task.status !== 'queued' && task.status !== 'waiting_quota') || (task.nextWakeAt ?? 0) > now) return false;
+      if (this.activeAttempt(taskId)) return false;
+      if (this.attempts(taskId).length >= MAX_ATTEMPTS_PER_TASK) return true;
+      const selection = this.#selectLane(task, lanes, now, budgets);
+      if (selection.match) return true;
+      const previous = task.status === 'waiting_quota'
+        ? this.db.query<{ detail: string }, [string]>(
+          "SELECT detail FROM events WHERE task_id = ? AND kind = 'waiting_quota' ORDER BY id DESC LIMIT 1",
+        ).get(taskId)
+        : null;
+      if (previous && JSON.stringify(JSON.parse(previous.detail).filters) === JSON.stringify(selection.filters)) return false;
+      this.#updateStatus(taskId, 'waiting_quota', selection.retryAt, now);
+      this.#event(taskId, null, 'waiting_quota', { filters: selection.filters, retryAt: selection.retryAt, now });
+      return false;
+    }).immediate();
+  }
+
+  #selectLane(task: Task, lanes: LaneConfig[], now: number, budgets: BudgetPolicy[]) {
+    const filters: LaneFilter[] = [];
+    const budgetByAccount = new Map(budgets.map((budget) => [budget.account, budget]));
+    const retryTimes: number[] = [];
+    const sorted = [...lanes].sort((a, b) => b.priority - a.priority || a.id.localeCompare(b.id));
+    for (const lane of sorted) {
+      let reason = '';
+      let budget: BudgetPolicy | undefined;
+      let budgetStatus: BudgetStatus | undefined;
+      const cooldown = this.db.query<{ until_ms: number }, [string]>(
+        'SELECT until_ms FROM cooldowns WHERE account = ?',
+      ).get(lane.account);
+      if (cooldown && cooldown.until_ms > now) {
+        reason = 'cooldown';
+        retryTimes.push(cooldown.until_ms);
+      }
+
+      const active = this.db.query<{ n: number }, [string]>(
+        "SELECT count(*) AS n FROM attempts WHERE account = ? AND stage <> 'done'",
+      ).get(lane.account)!.n;
+      if (!reason && active >= lane.slots) reason = 'slots';
+
+      budget = budgetByAccount.get(lane.account);
+      if (!reason && budget) {
+        budgetStatus = this.#budgetStatus(budget, now);
+        if (budgetStatus.used + budget.holdPerAttempt > budget.limit - budget.reserve) {
+          reason = 'budget';
+          if (budgetStatus.nextExpiryAt !== null) retryTimes.push(budgetStatus.nextExpiryAt);
+        }
+      }
+
+      if (!reason && lane.windows.length === 0) reason = 'UNKNOWN';
+      if (!reason) {
+        for (const window of lane.windows) {
+          if (window.remaining === null || window.observedAt > now || !Number.isFinite(window.resetAt)) {
+            reason = 'UNKNOWN';
+            break;
+          }
+          if (window.resetAt <= now || window.resetAt <= window.observedAt) {
+            reason = 'stale';
+            break;
+          }
+          const consumed = this.db.query<{ n: number }, [string, number, number]>(
+            "SELECT count(*) AS n FROM attempts WHERE account = ? AND stage = 'done' AND ended_at >= ? AND ended_at < ?",
+          ).get(lane.account, window.observedAt, window.resetAt)!.n;
+          const available = window.remaining - consumed - active;
+          if (available - (task.critical ? 0 : window.reserve) < 1) {
+            reason = 'quota';
+            break;
+          }
+        }
+      }
+
+      filters.push({ laneId: lane.id, reason: reason || 'eligible' });
+      if (reason) continue;
+
+      return { filters, match: { lane, budget, budgetStatus } };
+    }
+    const allWaitingForCooldown = filters.length > 0 && filters.every((filter) =>
+      filter.reason === 'budget' || filter.reason === 'cooldown');
+    const retryAt = allWaitingForCooldown && retryTimes.length > 0
+      ? Math.max(now + 1000, Math.min(...retryTimes))
+      : now + 1000;
+    return { filters, retryAt };
   }
 
   beginCheckpoint(attemptId: number, reason: string, activeProcesses: number, now = Date.now()): boolean {
@@ -1397,6 +1428,10 @@ export class TaskStore {
         event.kind === 'dashboard_published' && event.detail.requestId === requestId);
       if (!published) this.#event(taskId, null, 'dashboard_published', { ...detail, requestId });
     }).immediate();
+  }
+
+  recordWorkflowConfirmation(taskId: string, detail: Record<string, unknown>): void {
+    this.#event(taskId, null, 'workflow_plan_confirmed', detail);
   }
 
   recordDashboardWorkerEvent(input: DashboardWorkerEventInput): void {

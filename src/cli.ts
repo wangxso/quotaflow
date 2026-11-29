@@ -296,10 +296,12 @@ async function main() {
         ? [process.execPath]
         : [process.execPath, fileURLToPath(import.meta.url)];
       const workerLogDirectory = join(dirname(config.database), 'dashboard-workers');
+      const workflows = new AbortController();
       const server = startDashboardServer(store, config, {
         host,
         port,
         workerLogDirectory,
+        workflowSignal: workflows.signal,
         settings: createDashboardSettings(absoluteConfigPath, config),
         configure: (current) => {
           const app = current.githubApp;
@@ -374,6 +376,7 @@ async function main() {
         process.once('SIGTERM', resolve);
       });
       await stopped;
+      workflows.abort();
       server.stop(true);
       return;
     }

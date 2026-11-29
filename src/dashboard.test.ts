@@ -114,8 +114,8 @@ test('dashboard serves a guarded local API, SSE and combined filters', async () 
     expect(pageHtml).toContain('<html lang="zh-CN">');
     expect(pageHtml).toContain('<title>QuotaFlow 工作台</title>');
     expect(pageHtml).toContain('<span>合并门禁</span>');
-    expect(pageHtml).toContain('任务流转');
-    expect(pageHtml).toContain('代码合并路径');
+    expect(pageHtml).toContain('协调智能体');
+    expect(pageHtml).toContain('工作流状态');
     expect(pageHtml).toContain('id="task-phase-filter"');
     expect(pageHtml).toContain('清除历史记录');
     expect(pageHtml).toContain('全部执行通道');

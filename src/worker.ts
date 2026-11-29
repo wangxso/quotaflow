@@ -74,8 +74,12 @@ export async function runOnce(
     });
   }
   const reservedAt = clock();
+  const targeted = options.taskId ? store.findTask(options.taskId) : null;
+  const readers = targeted?.accessMode === 'read_only'
+    ? config.lanes.filter((lane) => agentFor(lane)?.supportsReadOnly)
+    : [];
   const reservation = options.taskId
-    ? store.reserve(options.taskId, config.lanes, reservedAt, config.budgets)
+    ? store.reserve(options.taskId, readers.length ? readers : config.lanes, reservedAt, config.budgets)
     : reserveNext(store, config.lanes, reservedAt, config.budgets);
   if (!reservation) return null;
   const attempt = reservation.attempt;

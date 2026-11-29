@@ -1,3 +1,4 @@
+import { dashboardChatCss, dashboardChatHtml, dashboardChatJs } from './dashboard-chat-assets';
 import { dashboardLabels } from './dashboard-labels';
 import { dashboardSettingsCss, dashboardSettingsHtml, dashboardSettingsJs } from './dashboard-settings-assets';
 import { dashboardTaskStages } from './dashboard-workflow';
@@ -15,7 +16,7 @@ export const dashboardHtml = `<!doctype html>
 <body>
   <div class="shell">
     <aside class="sidebar">
-      <a class="brand" href="#overview" aria-label="QuotaFlow 工作流总览" data-open-view="overview">
+      <a class="brand" href="#overview" aria-label="QuotaFlow 首页" data-open-view="overview">
         <span class="brand-mark" aria-hidden="true"></span>
         <span>
           <strong>QuotaFlow</strong>
@@ -33,7 +34,7 @@ export const dashboardHtml = `<!doctype html>
         <p class="sidebar-section">工作区</p>
         <nav class="nav" aria-label="工作台导航">
           <button class="nav-item is-active" type="button" data-view="overview" aria-current="page">
-            <span class="nav-icon" aria-hidden="true">⊞</span><span>工作流</span>
+            <span class="nav-icon" aria-hidden="true">⊞</span><span>首页</span>
           </button>
           <button class="nav-item" type="button" data-view="tasks">
             <span class="nav-icon" aria-hidden="true">≡</span><span>任务</span>
@@ -64,8 +65,8 @@ export const dashboardHtml = `<!doctype html>
     <main class="main">
       <header class="topbar">
         <div>
-          <h1 id="view-title">工作流总览</h1>
-          <p id="view-subtitle" class="view-subtitle">查看任务进展、等待原因和合并条件</p>
+          <h1 id="view-title">工作台</h1>
+          <p id="view-subtitle" class="view-subtitle"></p>
         </div>
         <div class="live-block">
           <label class="time-filter">
@@ -84,90 +85,7 @@ export const dashboardHtml = `<!doctype html>
 
       <div id="error-banner" class="error-banner" hidden role="alert"></div>
 
-      <section class="view is-visible" data-view-panel="overview" aria-labelledby="view-title">
-        <div id="setup-banner" class="setup-banner" hidden>
-          <div><strong id="setup-title"></strong><p id="setup-description"></p></div>
-          <button id="setup-action" class="primary-button" type="button" data-open-settings="projects">打开设置</button>
-        </div>
-        <div class="workflow-stack">
-          <section class="panel workflow-panel" aria-labelledby="task-workflow-title">
-            <div class="panel-heading">
-              <h2 id="task-workflow-title">任务流转</h2>
-              <div class="task-tools">
-                <small id="task-workflow-context" class="flow-context">正在读取任务</small>
-                <button class="primary-button" type="button" data-create-task aria-haspopup="dialog" hidden>创建任务</button>
-              </div>
-            </div>
-            <ol id="task-workflow" class="flow-steps" aria-label="任务流转阶段"></ol>
-            <p id="task-workflow-note" class="workflow-note">点击阶段可查看对应任务。</p>
-            <dl class="workflow-roles">
-              <div><dt>协调者</dt><dd>发起任务，验收结果，确认批准和合并。</dd></div>
-              <div><dt>执行者</dt><dd>在独立工作树修改代码、测试并保存检查点。</dd></div>
-              <div><dt>审查者</dt><dd>以只读任务核对改动，提交审查结论。</dd></div>
-            </dl>
-          </section>
-
-          <section class="panel workflow-panel" aria-labelledby="gate-workflow-title">
-            <div class="panel-heading">
-              <h2 id="gate-workflow-title">代码合并路径</h2>
-              <div class="task-tools">
-                <button class="text-button" type="button" data-open-guide aria-haspopup="dialog">操作指引</button>
-                <button class="text-button" type="button" data-open-view="github">查看合并门禁 →</button>
-              </div>
-            </div>
-            <ol class="flow-steps flow-steps-three" aria-label="代码合并阶段">
-              <li class="flow-step"><div class="flow-card">
-                <strong>同步合并请求</strong><small>仓库事件带来当前提交和请求状态</small>
-              </div></li>
-              <li class="flow-step"><div class="flow-card">
-                <strong>核对检查与审查</strong><small>核对当前提交的检查结果，按需提交独立批准</small>
-              </div></li>
-              <li class="flow-step"><div class="flow-card">
-                <strong>人工确认合并</strong><small id="gate-workflow-summary">通过门禁后确认目标提交</small>
-              </div></li>
-            </ol>
-            <div class="flow-return">
-              <span class="flow-return-arrow" aria-hidden="true">↶</span>
-              <div>
-                <strong>修复与独立审查回到任务队列</strong>
-                <p>检查未结束时继续等待。符合仓库配置的请求可生成任务，修复经授权推送后，新提交重新过门禁。</p>
-              </div>
-              <button class="text-button" type="button" data-open-view="tasks">查看任务队列 →</button>
-            </div>
-          </section>
-        </div>
-
-        <div class="overview-grid">
-          <section class="panel panel-wide">
-            <div class="panel-heading">
-              <div>
-                <h2>最近任务</h2>
-              </div>
-              <button class="text-button" type="button" data-open-view="tasks">查看全部</button>
-            </div>
-            <div id="overview-task-list" class="task-stack"></div>
-          </section>
-
-          <section class="panel">
-            <div class="panel-heading">
-              <div>
-                <h2>事件流</h2>
-              </div>
-            </div>
-            <div id="event-stream" class="event-stream"></div>
-          </section>
-        </div>
-
-        <section class="panel">
-          <div class="panel-heading">
-            <div>
-              <h2>执行通道与仓库</h2>
-            </div>
-            <button class="text-button" type="button" data-open-settings="execution">管理执行通道 <span aria-hidden="true">↗</span></button>
-          </div>
-          <div id="execution-map" class="execution-map"></div>
-        </section>
-      </section>
+      ${dashboardChatHtml}
 
       <section class="view" data-view-panel="tasks" aria-labelledby="view-title">
         <section class="panel">
@@ -335,11 +253,11 @@ export const dashboardHtml = `<!doctype html>
         <ol class="guide-steps">
           <li>
             <h3>协调者创建并启动任务</h3>
-            <p>在「设置」添加项目和执行通道后，到「工作流」或「任务」点「创建任务」。选择仓库和角色，写清目标与验收条件，再在任务详情点「启动执行」。如果任务进入等待，查看「下一步」。</p>
+            <p>在「首页」选择仓库，告诉协调智能体目标和验收条件。核对计划后点「确认并运行」，在工作流中查看每一步的进度。单个任务也可在「任务」中直接创建。</p>
           </li>
           <li>
             <h3>执行者交付，协调者验收</h3>
-            <p>执行者在独立工作树修改代码并运行测试。协调者在任务详情点「查看改动」核对结果，验收后点「发布到 GitHub」并确认目标。工作台使用本机登录的 GitHub 用户推送检查点并创建合并请求。关联的修复任务可发布回原请求。</p>
+            <p>执行者在独立工作树修改代码并运行测试。后续步骤会接收上一阶段的检查点。协调者点「查看任务」核对改动，验收后点「发布到 GitHub」并确认目标。工作台使用本机登录的 GitHub 用户推送检查点并创建合并请求。关联的修复任务可发布回原请求。</p>
           </li>
           <li>
             <h3>标为可供审查并核对检查</h3>
@@ -565,7 +483,7 @@ h3 { margin-bottom: 5px; font-size: 14px; }
   height: 34px; border: 1px solid var(--line); border-radius: 7px; background: var(--bg-raised);
   color: var(--text); padding: 0 11px 0 8px; font-size: 12px;
 }
-.shell[data-view="settings"] .live-block { display: none; }
+.shell[data-view="settings"] .live-block, .shell[data-view="overview"] .time-filter { display: none; }
 .live-pill {
   display: inline-flex; align-items: center; gap: 8px; color: #9fdfc3;
   font-size: 11px; white-space: nowrap;
@@ -583,13 +501,6 @@ h3 { margin-bottom: 5px; font-size: 14px; }
 .error-banner { margin-bottom: 18px; padding: 12px 14px; border: 1px solid rgba(239,127,120,0.4); color: #ffd2cf; background: rgba(239,127,120,0.09); font-size: 13px; }
 .view { display: none; animation: reveal 220ms ease-out; }
 .view.is-visible { display: block; }
-.setup-banner {
-  display: flex; align-items: center; justify-content: space-between; gap: 14px; margin-bottom: 16px; padding: 15px 17px;
-  border: 1px solid var(--line); border-radius: 10px; background: var(--mint-dim); font-size: 13px;
-}
-.setup-banner[hidden] { display: none; }
-.setup-banner p { margin: 6px 0 0; color: var(--muted); font-size: 12px; }
-.setup-banner button { flex-shrink: 0; }
 @keyframes reveal { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
 .metrics { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 12px; margin-bottom: 18px; }
 .metrics-compact { grid-template-columns: repeat(4, minmax(0, 1fr)); }
@@ -615,14 +526,10 @@ h3 { margin-bottom: 5px; font-size: 14px; }
 .panel-heading-wrap { align-items: flex-end; }
 .text-button { border: 0; background: transparent; color: var(--mint); cursor: pointer; font: 12px/1.4 var(--sans); }
 .text-button:hover { text-decoration: underline; text-underline-offset: 4px; }
-.workflow-stack { display: grid; gap: 14px; margin-bottom: 18px; }
-.workflow-panel { background: linear-gradient(120deg, rgba(158,175,255,0.06), transparent 64%), var(--panel); }
-.flow-context { color: var(--muted); font-size: 11px; }
 .flow-steps {
   display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 24px;
   list-style: none; margin: 0; padding: 15px;
 }
-.flow-steps-three { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .flow-step { position: relative; min-width: 0; display: grid; }
 .flow-step:not(:last-child)::after {
   content: '→'; position: absolute; inset-inline-start: 100%; top: 50%; width: 24px;
@@ -637,34 +544,7 @@ button.flow-card:hover, .flow-card[data-state="current"] { border-color: rgba(14
 .flow-card[data-state="visited"] { border-color: rgba(142,183,255,0.25); }
 .flow-card strong { font-size: 12px; }
 .flow-card small { color: var(--muted); font-size: 12px; line-height: 1.4; overflow-wrap: anywhere; }
-.flow-count { color: var(--mint); font: 600 16px/1.1 var(--mono); }
 .flow-marker { color: var(--mint); font-size: 10px; }
-.workflow-note { margin: 0; padding: 0 15px 14px; color: var(--muted); font-size: 11px; line-height: 1.5; }
-.workflow-roles {
-  display: grid; grid-template-columns: repeat(auto-fit, minmax(min(205px, 100%), 1fr)); gap: 10px;
-  margin: 0; padding: 12px 15px; border-top: 1px solid var(--line-soft);
-}
-.workflow-roles dt { margin-bottom: 4px; font-size: 12px; font-weight: 600; }
-.workflow-roles dd { margin: 0; color: var(--muted); font-size: 11px; line-height: 1.5; }
-.flow-return {
-  display: flex; align-items: center; gap: 12px; margin: 0 15px 15px; padding: 9px 11px;
-  border: 1px dashed var(--line); color: var(--muted); font-size: 11px;
-}
-.flow-return strong { color: var(--text); }
-.flow-return p { margin: 4px 0 0; line-height: 1.5; }
-.flow-return-arrow { color: var(--amber); font-size: 20px; }
-.flow-return button { margin-inline-start: auto; white-space: nowrap; }
-.task-stack { display: grid; }
-.task-row {
-  display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 20px; align-items: center;
-  width: 100%; padding: 12px 15px; border: 0; border-bottom: 1px solid var(--line-soft);
-  color: inherit; background: transparent; text-align: left; font: inherit; cursor: pointer;
-}
-.task-row:last-child { border-bottom: 0; }
-.task-row:hover { background: rgba(255,255,255,0.022); }
-.task-title { margin: 0; font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.task-subline { margin-top: 6px; color: var(--faint); font: 10px/1.3 var(--mono); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.task-row-end { display: flex; align-items: center; gap: 12px; }
 .status {
   display: inline-flex; align-items: center; gap: 6px; padding: 5px 8px;
   border: 1px solid var(--line); color: var(--muted); background: rgba(255,255,255,0.02);
@@ -682,10 +562,6 @@ button.flow-card:hover, .flow-card[data-state="current"] { border-color: rgba(14
 .event-kind { color: var(--text); font: 10px/1.4 var(--mono); }
 .event-title { margin-top: 4px; color: var(--muted); font-size: 11px; line-height: 1.45; }
 .event-time { margin-top: 5px; color: var(--faint); font: 9px/1 var(--mono); }
-.execution-map { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 1px; background: var(--line-soft); }
-.map-item { padding: 17px 20px; background: var(--panel-strong); }
-.map-item strong { display: block; font-size: 12px; }
-.map-item small { display: block; margin-top: 6px; color: var(--muted); font: 10px/1.5 var(--mono); }
 .task-tools { display: flex; gap: 9px; flex-wrap: wrap; }
 .task-heading { display: grid; justify-items: start; gap: 7px; }
 .task-heading .text-button { padding-inline: 0; }
@@ -830,8 +706,6 @@ button.flow-card:hover, .flow-card[data-state="current"] { border-color: rgba(14
   .flow-step:not(:last-child)::after {
     content: '↓'; inset-inline-start: 15px; top: 100%; transform: none; line-height: 18px;
   }
-  .flow-return { flex-wrap: wrap; }
-  .flow-return button { margin-inline-start: 0; }
 }
 @media (max-width: 760px) {
   .shell { grid-template-columns: 1fr; }
@@ -851,7 +725,8 @@ button.flow-card:hover, .flow-card[data-state="current"] { border-color: rgba(14
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: 0.01ms !important; scroll-behavior: auto !important; }
 }
-${dashboardSettingsCss}`;
+${dashboardSettingsCss}
+${dashboardChatCss}`;
 
 export const dashboardJs = `const labels = ${JSON.stringify(dashboardLabels)};
 const taskStages = ${JSON.stringify(dashboardTaskStages)};
@@ -893,7 +768,7 @@ const state = {
 };
 
 const viewCopy = {
-  overview: ['工作流总览', '查看任务进展、等待原因和合并条件'],
+  overview: ['工作台', ''],
   tasks: ['任务', '按流转阶段查看任务，打开详情处理下一步'],
   github: ['合并门禁', '查看提交的门禁记录、下一步和关联任务'],
   budgets: ['预算', '查看预算窗口、执行通道和账户资源策略'],
@@ -1404,6 +1279,7 @@ async function refresh() {
     state.lastEventId = overview.latestEventId ?? state.lastEventId;
     setError(null);
     renderAll();
+    void loadWorkflows();
     if (!state.eventSource) connectEventStream();
     $('#last-updated').textContent = '更新于 ' + formatDate(overview.generatedAt);
   } catch (error) {
@@ -1469,7 +1345,6 @@ function connectEventStream() {
 function mergeLiveEvents(events) {
   if (!Array.isArray(events)) throw new Error('事件列表格式无效');
   const byTask = new Map(state.tasks.map((task) => [task.id, task]));
-  const recent = state.overview?.recentEvents || [];
   const cleared = new Set();
   const openTaskId = $('#task-dialog').open ? $('#task-dialog').dataset.taskId : null;
   let changed = false;
@@ -1491,24 +1366,9 @@ function mergeLiveEvents(events) {
       changed = true;
       if (event.task.id === openTaskId) openTaskChanged = true;
     }
-    if (matchesProject(event.repository)) {
-      recent.unshift({
-        id: event.id,
-        taskId: event.taskId,
-        taskTitle: event.taskTitle,
-        repository: event.repository,
-        kind: event.kind,
-        detail: event.detail,
-        createdAt: event.createdAt,
-      });
-    }
   }
   if (!changed) return;
   state.tasks = [...byTask.values()];
-  if (state.overview) state.overview.recentEvents = recent
-    .filter((event) => !cleared.has(event.taskId))
-    .sort((left, right) => right.createdAt - left.createdAt)
-    .slice(0, 40);
   renderOverview();
   renderTasks();
   if (state.view === 'github') renderGithub();
@@ -1533,6 +1393,7 @@ function selectView(view) {
   $('#view-title').textContent = viewCopy[view][0];
   $('#view-subtitle').textContent = viewCopy[view][1];
   history.replaceState(null, '', '#' + view);
+  if (view === 'overview') void loadWorkflows();
   if (view === 'settings') {
     settingsSelect(settingsTab);
     void loadSettings();
@@ -1548,21 +1409,6 @@ function renderAll() {
   renderTasks();
   renderGithub();
   renderBudgets();
-}
-
-function renderSetupBanner() {
-  const banner = $('#setup-banner');
-  const hasProject = Boolean(state.config?.taskRepositories?.length);
-  const hasLane = Boolean(state.config?.laneCount);
-  banner.hidden = hasProject && hasLane;
-  if (banner.hidden) return;
-  const action = $('#setup-action');
-  action.dataset.openSettings = hasProject ? 'execution' : 'projects';
-  action.textContent = hasProject ? '添加执行通道' : '配置项目';
-  $('#setup-title').textContent = hasProject ? '配置任务执行通道' : '选择要工作的项目';
-  $('#setup-description').textContent = hasProject
-    ? '添加代理、模型和额度窗口后，就能启动任务。'
-    : '设置默认项目路径，或添加要通过 GitHub 协作的仓库。';
 }
 
 function metricCard(label, value, detail, tone) {
@@ -1583,116 +1429,28 @@ function showTaskPhase(phase) {
   renderTasks();
 }
 
-function renderWorkflow(tasks) {
-  const flow = $('#task-workflow');
-  for (const stage of taskStages) {
-    let button = flow.querySelector('[data-phase="' + stage.id + '"]');
-    if (!button) {
-      const step = element('li', 'flow-step');
-      button = element('button', 'flow-card');
-      button.type = 'button';
-      button.dataset.phase = stage.id;
-      button.append(
-        element('strong', null, stage.title),
-        element('span', 'flow-count'),
-        element('small', null, stage.description),
-      );
-      button.addEventListener('click', () => showTaskPhase(stage.id));
-      step.append(button);
-      flow.append(step);
-    }
-    const count = tasks.filter((task) => task.workflowPhase === stage.id).length;
-    button.querySelector('.flow-count').textContent = count + ' 项';
-  }
-  $('#task-workflow-context').textContent = '当前范围 ' + tasks.length + ' 项'
-    + (state.lane ? ' · 通道 ' + state.lane : '');
-  $('#task-workflow-note').textContent = state.session?.actions?.includes('start')
-    ? '点击阶段查看任务，在任务详情点“启动执行”触发一次调度。'
-    : '点击阶段查看任务，通过命令行启动执行并触发调度。';
-
-  const candidates = visibleGates(latestGateRecords(state.github.gates || []));
-  const ready = candidates.filter((gate) => gate.evaluation?.status === 'ready_for_human_merge').length;
-  $('#gate-workflow-summary').textContent = ready > 0
-    ? '最近记录中 ' + ready + ' 项通过门禁，待确认当前提交'
-    : '通过门禁后确认目标提交';
-}
-
 function renderOverview() {
   if (!state.overview) return;
-  renderSetupBanner();
-  const tasks = visibleTasks().slice().sort((left, right) => right.updatedAt - left.updatedAt);
-  renderWorkflow(tasks);
-
+  const tasks = state.tasks.filter((task) => matchesProject(task.repository))
+    .sort((left, right) => right.updatedAt - left.updatedAt);
   const recents = $('#sidebar-recents');
   recents.replaceChildren();
-  tasks.slice(0, 7).forEach((task) => {
+  tasks.filter((task) => chatTaskRole(task) !== '协调智能体').slice(0, 7).forEach((task) => {
     const button = element('button', 'sidebar-recent');
     button.type = 'button';
     button.append(element('span', null, task.title));
-    button.append(element('small', null, labelFor(labels.taskStatus, task.status) + ' · 优先级 ' + task.priority));
+    button.append(element('small', null, labelFor(labels.taskStatus, task.status)));
     button.addEventListener('click', () => openTask(task.id));
     recents.append(button);
   });
   if (!recents.children.length) recents.append(element('small', 'empty-state', '暂无任务'));
-
-  const taskList = $('#overview-task-list');
-  taskList.replaceChildren();
-  tasks.slice(0, 6).forEach((task) => {
-    const row = element('button', 'task-row');
-    row.type = 'button';
-    row.dataset.taskId = task.id;
-    const copy = element('div');
-    copy.append(element('h3', 'task-title', task.title));
-    copy.append(element('p', 'task-subline', task.repository + ' · ' + task.id));
-    const end = element('div', 'task-row-end');
-    end.append(element('span', 'priority', '优先级 ' + task.priority));
-    end.append(statusNode(task.status));
-    row.append(copy, end);
-    row.addEventListener('click', () => openTask(task.id));
-    taskList.append(row);
-  });
-  if (!taskList.children.length) taskList.append(element('div', 'empty-state', '暂无任务'));
-
-  const stream = $('#event-stream');
-  stream.replaceChildren();
-  (state.overview.recentEvents || [])
-    .filter((event) => {
-      if (!matchesProject(event.repository) || !matchesTime(event.createdAt)) return false;
-      if (!state.lane) return true;
-      return state.tasks.some((task) =>
-        task.id === event.taskId && (task.laneIds || []).includes(state.lane));
-    })
-    .slice(0, 9)
-    .forEach((event) => {
-      const item = element('article', 'event-item');
-      item.append(element('span', 'event-mark'));
-      const copy = element('div');
-      copy.append(element('div', 'event-kind', labelFor(labels.eventKind, event.kind, '其他事件')));
-      copy.append(element('div', 'event-title', event.taskTitle));
-      copy.append(element('div', 'event-time', formatRelative(event.createdAt)));
-      item.append(copy);
-      stream.append(item);
-    });
-  if (!stream.children.length) stream.append(element('div', 'empty-state', '暂无事件'));
-
-  const map = $('#execution-map');
-  map.replaceChildren();
-  (state.overview.repositories || [])
-    .filter((repository) => matchesProject(repository.repository))
-    .forEach((repository) => {
-      const item = element('div', 'map-item');
-      item.append(element('strong', null, repository.repository));
-      item.append(element('small', null, repository.branchPrefixes.map((prefix) => prefix + '*').join(' · ')));
-      map.append(item);
-    });
-  (state.overview.lanes || []).forEach((lane) => {
-    const item = element('div', 'map-item');
-    item.append(element('strong', null, lane.id));
-    item.append(element('small', null, [
-      labelFor(labels.agent, lane.agent, lane.agent), lane.model, labelFor(labels.provider, lane.provider, '未知接入方式'),
-    ].join(' · ')));
-    map.append(item);
-  });
+  const active = tasks.filter((task) => task.status === 'running' || task.status === 'cancelling').length;
+  const waiting = tasks.filter((task) => ['queued', 'waiting_quota', 'waiting_dependency'].includes(task.status)).length;
+  $('#home-tasks').textContent = active || waiting ? active + ' 运行 · ' + waiting + ' 等待' : '暂无运行任务';
+  const gates = latestGateRecords(state.github.gates || []).filter((gate) => matchesProject(gate.repository));
+  const ready = gates.filter((gate) => gate.evaluation?.status === 'ready_for_human_merge').length;
+  $('#home-gates').textContent = ready ? ready + ' 待合并' : '暂无待合并';
+  chatOptions();
 }
 
 function populateStatusFilter(tasks) {
@@ -1750,7 +1508,7 @@ function renderTasks() {
     const statusCell = element('td');
     statusCell.append(statusNode(task.status), element('span', 'cell-sub', phaseTitle(task)));
     const priorityCell = element('td', 'priority', task.priority);
-    const roleCell = element('td', null, labelFor(labels.taskRole, task.accessMode, '未知角色'));
+    const roleCell = element('td', null, chatTaskRole(task));
     roleCell.append(element('span', 'cell-sub', labelFor(labels.accessMode, task.accessMode, '未知模式')));
     const updatedCell = element('td', 'mono', formatRelative(task.updatedAt));
     const actionCell = element('td');
@@ -2117,10 +1875,9 @@ let taskFlowLoad = 0;
 function taskOutput(detail) {
   const outcome = detail.events.findLast((event) => event.kind === 'attempt_finished');
   const output = outcome?.detail?.agentOutput;
-  const block = detailBlock(
-    detail.task.accessMode === 'read_only' ? '审查结论' : '执行结果',
-    element('pre', 'prompt-box', output),
-  );
+  const role = chatTaskRole(detail.task);
+  const title = role === '协调智能体' ? '规划结果' : detail.task.accessMode === 'read_only' ? '审查结论' : '执行结果';
+  const block = detailBlock(title, element('pre', 'prompt-box', output));
   block.id = 'task-output';
   block.hidden = typeof output !== 'string' || !output;
   return block;
@@ -2240,7 +1997,7 @@ async function openTask(taskId) {
 
     const facts = element('div');
     keyValue(facts, '优先级', detail.task.priority);
-    keyValue(facts, '任务角色', labelFor(labels.taskRole, detail.task.accessMode, '未知角色'));
+    keyValue(facts, '任务角色', chatTaskRole(detail.task));
     keyValue(facts, '访问模式', labelFor(labels.accessMode, detail.task.accessMode, '未知模式'));
     keyValue(facts, '工作树路径', detail.task.workspacePath);
     keyValue(facts, '检查点', detail.task.checkpoint || '—');
@@ -2366,8 +2123,10 @@ async function openTask(taskId) {
 }
 
 ${dashboardSettingsJs}
+${dashboardChatJs}
 
 bindSettings();
+bindDashboardChat();
 $$('.nav-item').forEach((button) => button.addEventListener('click', () => selectView(button.dataset.view)));
 $$('[data-open-guide]').forEach((button) => button.addEventListener('click', () => $('#guide-dialog').showModal()));
 $$('[data-create-task]').forEach((button) => button.addEventListener('click', openCreateTask));
@@ -2392,6 +2151,7 @@ $$('[data-open-view]').forEach((trigger) => trigger.addEventListener('click', (e
 $('#refresh-button').addEventListener('click', refresh);
 $('#project-filter').addEventListener('change', (event) => {
   state.project = event.target.value;
+  if (!chatThread && state.config?.taskRepositories?.includes(state.project)) $('#chat-repository').value = state.project;
   state.gateFocus = null;
   savePreference('quotaflow.dashboard.project', state.project);
   renderAll();

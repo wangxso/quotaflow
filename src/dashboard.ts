@@ -7,8 +7,13 @@ import { dashboardTaskPhase } from './dashboard-workflow';
 import { planGitHubActions, type GitHubGateRecord } from './github';
 import { taskIdForGitHubAction } from './github-materialize';
 import { checkpointChanges } from './worktree';
+import { recoverInterruptedAttempts } from './recovery';
 import { DashboardPublishError, type DashboardPublisher } from './dashboard-publish';
 import { DashboardSettingsError, type DashboardSettings } from './dashboard-settings';
+import {
+  confirmWorkflow, listWorkflows, runnableWorkflowTasks, sendWorkflowMessage,
+  workflowDetail, workflowStartRequest, WorkflowChatError,
+} from './workflow-chat';
 import {
   dashboardRequestIdPattern,
   dashboardWorkerRuns,
@@ -32,6 +37,7 @@ export interface DashboardServerOptions extends DashboardRuntimeOptions {
   port?: number;
   sessionTtlMs?: number;
   settings?: DashboardSettings;
+  workflowSignal?: AbortSignal;
   configure?: (config: QuotaFlowConfig) => DashboardRuntimeOptions;
 }
 
@@ -599,6 +605,33 @@ async function dashboardCreateTask(
   return json({ task: taskSummary(store, result.task, config), replayed: !result.created }, result.created ? 201 : 200);
 }
 
+async function launchDashboardWorker(
+  store: TaskStore,
+  taskId: string,
+  requestId: string,
+  starter: DashboardWorkerStarter,
+): Promise<number> {
+  try {
+    const worker = await starter({ taskId, requestId });
+    store.recordDashboardWorkerEvent({ taskId, requestId, outcome: 'started', pid: worker.pid });
+    if (worker.exited) {
+      void worker.exited
+        .then((exitCode) => store.recordDashboardWorkerEvent({ taskId, requestId, outcome: 'exited', pid: worker.pid, exitCode }))
+        .catch((error) => store.recordDashboardWorkerEvent({
+          taskId, requestId, outcome: 'exited', pid: worker.pid,
+          error: error instanceof Error ? error.message : 'Worker exit status unavailable',
+        }));
+    }
+    return worker.pid;
+  } catch (error) {
+    store.recordDashboardWorkerEvent({
+      taskId, requestId, outcome: 'spawn_failed',
+      error: error instanceof Error ? error.message : 'Worker spawn failed',
+    });
+    throw error;
+  }
+}
+
 async function dashboardTaskAction(
   store: TaskStore,
   config: QuotaFlowConfig,
@@ -637,41 +670,8 @@ async function dashboardTaskAction(
     let workerPid: number | null = null;
     if (action === 'start' && !result.replayed) {
       try {
-        const worker = await workerStarter!({
-          taskId,
-          requestId: body.requestId,
-        });
-        workerPid = worker.pid;
-        store.recordDashboardWorkerEvent({
-          taskId,
-          requestId: body.requestId,
-          outcome: 'started',
-          pid: worker.pid,
-        });
-        if (worker.exited) {
-          void worker.exited
-            .then((exitCode) => store.recordDashboardWorkerEvent({
-              taskId,
-              requestId: body.requestId,
-              outcome: 'exited',
-              pid: worker.pid,
-              exitCode,
-            }))
-            .catch((error) => store.recordDashboardWorkerEvent({
-              taskId,
-              requestId: body.requestId,
-              outcome: 'exited',
-              pid: worker.pid,
-              error: error instanceof Error ? error.message : 'Worker exit status unavailable',
-            }));
-        }
-      } catch (error) {
-        store.recordDashboardWorkerEvent({
-          taskId,
-          requestId: body.requestId,
-          outcome: 'spawn_failed',
-          error: error instanceof Error ? error.message : 'Worker spawn failed',
-        });
+        workerPid = await launchDashboardWorker(store, taskId, body.requestId, workerStarter!);
+      } catch {
         return json({ error: 'worker_start_failed' }, 502);
       }
     }
@@ -696,6 +696,63 @@ async function dashboardTaskAction(
       return json({ error: 'action_conflict', message }, 409);
     }
     return json({ error: 'action_failed' }, 500);
+  }
+}
+
+async function dashboardWorkflows(
+  store: TaskStore,
+  config: QuotaFlowConfig,
+  request: Request,
+  url: URL,
+  sessions: DashboardSessions,
+  enabled: boolean,
+  start: () => void,
+): Promise<Response> {
+  try {
+    if (request.method === 'GET') {
+      if (url.pathname === '/api/workflows') {
+        const now = Date.now();
+        const hasQuotaObservation = config.lanes.some((lane) => !lane.command?.length && lane.windows.length
+          && lane.windows.every((window) => window.remaining !== null && window.observedAt <= now && window.resetAt > now));
+        return json({ items: listWorkflows(store), enabled, hasQuotaObservation });
+      }
+      return json(workflowDetail(store, url.pathname.slice('/api/workflows/'.length)));
+    }
+    if (request.method !== 'POST' || url.pathname !== '/api/workflows') return json({ error: 'method_not_allowed' }, 405);
+    const body = await dashboardWriteBody(request, url, sessions, 12_000);
+    if (body instanceof Response) return body;
+    if (!enabled) return json({ error: 'workflow_unavailable' }, 503);
+    const repositories = taskRepositories(config);
+    if (body.action === 'confirm') {
+      if (typeof body.id !== 'string' || typeof body.token !== 'string' || !/^[0-9a-f]{64}$/.test(body.token)) {
+        return json({ error: 'confirmation_rejected' }, 403);
+      }
+      const result = confirmWorkflow(store, body.id, body.token, repositories);
+      start();
+      return json(result, 202);
+    }
+    if (body.action !== 'message') return json({ error: 'invalid_action' }, 400);
+    if (typeof body.requestId !== 'string' || !dashboardRequestIdPattern.test(body.requestId)) {
+      return json({ error: 'invalid_request_id' }, 400);
+    }
+    const id = body.id ?? null;
+    const turnId = body.expectedTurnId ?? null;
+    if ((id !== null && (typeof id !== 'string' || typeof turnId !== 'string')) || (id === null && turnId !== null)) {
+      return json({ error: 'workflow_changed' }, 409);
+    }
+    if (typeof body.message !== 'string') return json({ error: 'workflow_invalid_message' }, 400);
+    const repository = typeof body.repository === 'string' ? body.repository : '';
+    const repoPath = repositories.get(repository);
+    if (!repoPath) return json({ error: 'task_repository_not_configured' }, 403);
+    const result = sendWorkflowMessage(store, {
+      workflowId: id, expectedTurnId: typeof turnId === 'string' ? turnId : null,
+      repository, repoPath, requestId: body.requestId, workspaceRoot: config.worktreeRoot, message: body.message,
+    });
+    start();
+    return json(result, 202);
+  } catch (error) {
+    if (error instanceof WorkflowChatError) return json({ error: error.code }, error.status);
+    return json({ error: 'workflow_failed' }, 500);
   }
 }
 
@@ -797,6 +854,7 @@ function dashboardHandler(
   config: QuotaFlowConfig,
   sessions: DashboardSessions,
   options: DashboardServerOptions,
+  startWorkflows: () => void,
 ) {
   const { workerStarter, workerLogDirectory, githubActionHandler, publisher } = options;
   const writeActions = ['cancel', 'retry', ...(workerStarter ? ['start'] : [])];
@@ -806,6 +864,11 @@ function dashboardHandler(
     : [];
   const route = async function route(request: Request): Promise<Response> {
     const url = new URL(request.url);
+    if (url.pathname === '/api/workflows' || url.pathname.startsWith('/api/workflows/')) {
+      return dashboardWorkflows(store, config, request, url, sessions,
+        Boolean(workerStarter && options.workflowSignal && !options.workflowSignal.aborted
+          && config.lanes.some((lane) => !lane.command?.length)), startWorkflows);
+    }
     if (url.pathname === '/api/settings') return dashboardSettingsRoute(store, options.settings, request, url, sessions);
     const publication = /^\/api\/tasks\/([^/]+)\/publication$/.exec(url.pathname);
     if (publication) return dashboardPublication(store, publisher, request, url, sessions, publication[1]!);
@@ -967,22 +1030,69 @@ export function startDashboardServer(
     throw new Error('Dashboard port must be an integer between 0 and 65535');
   }
   const sessions = new DashboardSessions(options.sessionTtlMs ?? 28_800_000, Date.now);
-  const buildHandler = (current: QuotaFlowConfig) =>
-    dashboardHandler(store, current, sessions, { ...options, ...options.configure?.(current) });
   let current = options.settings?.current() ?? config;
-  let handle = buildHandler(current);
-  return Bun.serve({
+  let runtime = { ...options, ...options.configure?.(current) };
+  let busy = false;
+  function syncRuntime() {
+    const next = options.settings?.current() ?? current;
+    if (next !== current) {
+      current = next;
+      runtime = { ...options, ...options.configure?.(current) };
+      handle = dashboardHandler(store, current, sessions, runtime, wakeWorkflows);
+    }
+  }
+  async function dispatchWorkflows() {
+    if (busy || !options.workflowSignal || options.workflowSignal.aborted) return;
+    busy = true;
+    try {
+      syncRuntime();
+      const starter = runtime.workerStarter;
+      if (!starter) return;
+      const readers = current.lanes.filter((lane) => !lane.command?.length);
+      for (const attempt of store.activeAttempts()) {
+        if (/^qf-(chat|turn|step)-/.test(attempt.taskId) && store.getTask(attempt.taskId).status !== 'blocked') {
+          recoverInterruptedAttempts(store, current, { taskId: attempt.taskId });
+        }
+      }
+      let launches = 0;
+      for (const task of runnableWorkflowTasks(store, Date.now())) {
+        if (options.workflowSignal.aborted || launches === 6) break;
+        const lanes = task.accessMode === 'read_only' ? readers : current.lanes;
+        if (!store.prepareWorkflowTask(task.id, lanes, Date.now(), current.budgets ?? [])) continue;
+        const requestId = workflowStartRequest(task);
+        try {
+          const action = store.performDashboardTaskAction({ taskId: task.id, action: 'start', actor: 'workflow-coordinator', requestId });
+          if (!action.replayed) {
+            launches += 1;
+            await launchDashboardWorker(store, task.id, requestId, starter);
+          }
+        } catch {
+          // A simultaneous operator action can take the task, and launch failures are recorded on the task.
+        }
+      }
+    } catch {
+      // Try again on the next tick if the database is temporarily unavailable.
+    } finally {
+      busy = false;
+    }
+  }
+  function wakeWorkflows() { void dispatchWorkflows(); }
+  let handle = dashboardHandler(store, current, sessions, runtime, wakeWorkflows);
+  const server = Bun.serve({
     hostname: host,
     port,
     maxRequestBodySize: 131_072,
     fetch(request, server) {
-      const next = options.settings?.current() ?? current;
-      if (next !== current) {
-        current = next;
-        handle = buildHandler(current);
-      }
+      syncRuntime();
       if (new URL(request.url).pathname.endsWith('/publication')) server.timeout(request, 120);
       return handle(request);
     },
   });
+  if (options.workflowSignal && !options.workflowSignal.aborted) {
+    const timer = setInterval(wakeWorkflows, 1500);
+    timer.unref();
+    options.workflowSignal.addEventListener('abort', () => clearInterval(timer), { once: true });
+    wakeWorkflows();
+  }
+  return server;
 }
