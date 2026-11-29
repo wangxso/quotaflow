@@ -97,14 +97,17 @@ export const dashboardHtml = `<!doctype html>
           <section class="panel workflow-panel" aria-labelledby="gate-workflow-title">
             <div class="panel-heading">
               <h2 id="gate-workflow-title">代码合并路径</h2>
-              <button class="text-button" type="button" data-open-view="github">查看合并门禁 →</button>
+              <div class="task-tools">
+                <button class="text-button" type="button" data-open-guide aria-haspopup="dialog">操作指引</button>
+                <button class="text-button" type="button" data-open-view="github">查看合并门禁 →</button>
+              </div>
             </div>
             <ol class="flow-steps flow-steps-three" aria-label="代码合并阶段">
               <li class="flow-step"><div class="flow-card">
                 <strong>同步合并请求</strong><small>仓库事件带来当前提交和请求状态</small>
               </div></li>
               <li class="flow-step"><div class="flow-card">
-                <strong>核对当前提交</strong><small>自动检查、独立审查和可合并状态</small>
+                <strong>核对检查与审查</strong><small>核对当前提交的检查结果，按需提交独立批准</small>
               </div></li>
               <li class="flow-step"><div class="flow-card">
                 <strong>人工确认合并</strong><small id="gate-workflow-summary">通过门禁后确认目标提交</small>
@@ -213,6 +216,7 @@ export const dashboardHtml = `<!doctype html>
                 <h2>最近门禁</h2>
               </div>
               <div class="task-tools">
+                <button class="text-button" type="button" data-open-guide aria-haspopup="dialog">操作指引</button>
                 <label class="select-field">
                   <span class="sr-only">门禁记录范围</span>
                   <select id="gate-history-filter">
@@ -288,6 +292,44 @@ export const dashboardHtml = `<!doctype html>
       </section>
     </main>
   </div>
+
+  <dialog id="guide-dialog" class="task-dialog guide-dialog" aria-labelledby="guide-title">
+    <div class="dialog-shell">
+      <header class="dialog-header">
+        <h2 id="guide-title">从任务到合并</h2>
+        <form method="dialog">
+          <button class="secondary-button" type="submit" autofocus>关闭</button>
+        </form>
+      </header>
+      <div class="dialog-content">
+        <p class="guide-summary"><strong>机器人批准</strong>由仓库安装的 GitHub App 为当前提交发出正式批准。合并请求的作者也可以发起这个操作，因为 GitHub 上的批准来自 App 的账号。请先核对代码和测试。仓库配置允许时，这条批准计入 QuotaFlow 的独立审查，最终合并还需要你单独确认。</p>
+        <ol class="guide-steps">
+          <li>
+            <h3>创建并启动任务</h3>
+            <p>在 QuotaFlow 源码目录运行以下命令，将仓库路径和任务说明替换成你的内容。</p>
+            <pre><code>bun run src/cli.ts task add "修复设置保存" --repo "/path/to/project" --prompt "修复保存失败并验证重启后的设置"</code></pre>
+            <p>在「任务」打开新任务，依次点「启动执行」和「确认启动」。如果任务进入等待，查看详情里的「下一步」。</p>
+          </li>
+          <li>
+            <h3>验收结果并发起合并请求</h3>
+            <p>任务完成后核对改动和测试结果。运行 <code>bun run src/cli.ts task show 任务编号</code> 可查看工作树路径和完整检查点。验收通过后，将该提交推送到仓库允许的分支，在 GitHub 发起合并请求。</p>
+          </li>
+          <li>
+            <h3>标为可供审查并核对检查</h3>
+            <p>已有合并请求时从这里开始。在 GitHub 把草稿标为可供审查，再在「合并门禁」找对应的最新记录。等待当前提交的必需检查通过。若检查失败或有人请求修改，按「原因」和「下一步」处理。修复推送后，从这一步重新核对新提交。</p>
+          </li>
+          <li>
+            <h3>确认独立批准</h3>
+            <p>核对当前提交的差异、检查结果和审查意见。如果还缺独立审查，点「机器人批准」，输入弹窗显示的完整目标 <code>所有者/仓库#编号@提交SHA</code>，再点「确认批准」。也可以请另一位有审查权限的人在 GitHub 批准同一提交。</p>
+          </li>
+          <li>
+            <h3>确认合并并查看结果</h3>
+            <p>状态变为「待人工合并」后，点「合并」，再输入完整目标并点「确认合并」。工作台复查当前提交和门禁条件，通过后创建合并提交。最后在 GitHub 查看合并结果和目标分支的检查。</p>
+          </li>
+        </ol>
+      </div>
+    </div>
+  </dialog>
 
   <dialog id="task-dialog" class="task-dialog" aria-labelledby="dialog-title">
     <div class="dialog-shell">
@@ -623,6 +665,18 @@ button.flow-card:hover, .flow-card[data-state="current"] { border-color: rgba(14
 .dialog-header > div:first-child { min-width: 0; overflow-wrap: anywhere; }
 .dialog-tools { display: flex; gap: 6px; }
 .dialog-content { overflow: auto; padding: 22px; }
+.guide-dialog { width: min(700px, calc(100vw - 36px)); }
+.guide-dialog .dialog-shell { grid-template-rows: auto minmax(0, 1fr); }
+.guide-dialog .dialog-header { align-items: center; }
+.guide-dialog p { font-size: 13px; line-height: 1.65; }
+.guide-summary { margin-bottom: 16px; padding: 12px; border: 1px solid var(--line); background: var(--mint-dim); }
+.guide-steps { margin: 0; padding-inline-start: 22px; }
+.guide-steps li { padding-inline-start: 5px; }
+.guide-steps li + li { margin-top: 16px; }
+.guide-steps li::marker { color: var(--mint); font-weight: 600; }
+.guide-steps p { margin-bottom: 0; color: var(--muted); }
+.guide-steps code { color: var(--text); font-family: var(--mono); overflow-wrap: anywhere; }
+.guide-steps pre { margin: 8px 0; padding: 9px 10px; border: 1px solid var(--line); background: var(--bg-raised); font-size: 12px; line-height: 1.5; white-space: pre-wrap; }
 .detail-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
 .task-flow { margin-bottom: 14px; border: 1px solid var(--line); background: var(--bg-raised); }
 .task-flow .flow-card { background: var(--panel); }
@@ -1000,7 +1054,7 @@ function showGithubActionConfirmation(gate, action) {
   const approve = action === 'approve';
   $('#github-action-title').textContent = approve ? '提交机器人批准' : '合并请求确认';
   $('#github-action-message').textContent = approve
-    ? '仓库应用将正式批准当前提交。提交前会重新核对合并请求、当前提交和审查状态。'
+    ? '请先核对改动和检查结果。工作台会复核当前提交，以仓库的 GitHub App 身份提交正式批准。合并需单独确认。'
     : '将为当前提交创建合并提交。合并前会复核自动检查、审查结果和可合并状态。当前提交变化或未通过门禁时会停止。';
   $('#github-action-target').textContent = target;
   $('#github-action-input').value = '';
@@ -2011,6 +2065,7 @@ async function openTask(taskId) {
 }
 
 $$('.nav-item').forEach((button) => button.addEventListener('click', () => selectView(button.dataset.view)));
+$$('[data-open-guide]').forEach((button) => button.addEventListener('click', () => $('#guide-dialog').showModal()));
 $$('[data-open-view]').forEach((trigger) => trigger.addEventListener('click', (event) => {
   event.preventDefault();
   const view = trigger.dataset.openView;
