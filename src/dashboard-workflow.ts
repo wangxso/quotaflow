@@ -1,7 +1,7 @@
 import type { Attempt, TaskStatus } from './domain';
 
 export const dashboardTaskStages = [
-  { id: 'queue', title: '任务入队', description: '通过命令行或仓库事件创建任务' },
+  { id: 'queue', title: '任务入队', description: '协调者创建任务，仓库事件也可自动入队' },
   { id: 'schedule', title: '额度调度', description: '复核执行通道、额度、预算与并发' },
   { id: 'execute', title: '受监督执行', description: '在独立工作树中运行代理' },
   { id: 'result', title: '检查点与结果', description: '记录结果，可写任务可保留检查点' },

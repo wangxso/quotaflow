@@ -45,6 +45,15 @@ export function currentCommit(repoPath: string): string | null {
   return gitOrNull(resolve(repoPath), ['rev-parse', 'HEAD']);
 }
 
+export function checkpointChanges(repoPath: string, revision: string): { text: string; truncated: boolean } {
+  if (!/^[0-9a-f]{40}$/i.test(revision)) throw new Error('Invalid checkpoint revision');
+  const options = ['show', '--format=', '--no-ext-diff', '--no-textconv', '--no-color'];
+  const patch = gitOrNull(resolve(repoPath), [...options, '--stat', '--patch', revision, '--']);
+  const text = patch ?? git(resolve(repoPath), [...options, '--stat', revision, '--']);
+  const limit = 65_536;
+  return { text: text.slice(0, limit), truncated: patch === null || text.length > limit };
+}
+
 export function fetchGitHubCommits(repoPath: string, remote: string, revisions: string[]): void {
   const repo = resolve(repoPath);
   if (!/^[A-Za-z0-9._-]+$/.test(remote) || remote.startsWith('-')) {

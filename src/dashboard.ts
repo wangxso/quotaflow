@@ -1,10 +1,13 @@
-import { randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
+import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
+import { join } from 'node:path';
 import { TASK_STATUSES, type QuotaFlowConfig, type Task } from './domain';
 import { dashboardHistoryClearedEvent, MAX_ATTEMPTS_PER_TASK, type TaskStore } from './store';
 import { dashboardCss, dashboardHtml, dashboardJs } from './dashboard-assets';
 import { dashboardTaskPhase } from './dashboard-workflow';
 import { planGitHubActions, type GitHubGateRecord } from './github';
 import { taskIdForGitHubAction } from './github-materialize';
+import { checkpointChanges } from './worktree';
+import { DashboardPublishError, type DashboardPublisher } from './dashboard-publish';
 import {
   dashboardRequestIdPattern,
   dashboardWorkerRuns,
@@ -23,6 +26,7 @@ export interface DashboardServerOptions {
   workerStarter?: DashboardWorkerStarter;
   workerLogDirectory?: string;
   githubActionHandler?: DashboardGitHubActionHandler;
+  publisher?: DashboardPublisher;
 }
 
 export interface DashboardWorkerStart {
@@ -159,6 +163,12 @@ function repositoryForTask(config: QuotaFlowConfig, task: Task): string {
   return repositoryForPath(config, task.repoPath);
 }
 
+function taskRepositories(config: QuotaFlowConfig): Map<string, string> {
+  const repositories = new Map((config.githubProjects ?? []).map(({ repository, repoPath }) => [repository, repoPath]));
+  if (config.defaultRepo) repositories.set(repositoryForPath(config, config.defaultRepo), config.defaultRepo);
+  return repositories;
+}
+
 function taskSummary(store: TaskStore, task: Task, config: QuotaFlowConfig) {
   const attempts = store.attempts(task.id);
   return {
@@ -209,6 +219,7 @@ function sanitizedConfig(config: QuotaFlowConfig) {
     database: config.database,
     worktreeRoot: config.worktreeRoot,
     defaultRepo: config.defaultRepo ?? null,
+    taskRepositories: [...taskRepositories(config).keys()],
     githubWebhook: config.githubWebhook
       ? {
         host: config.githubWebhook.host,
@@ -523,6 +534,43 @@ async function dashboardTaskHistory(
   return json(result, 'error' in result ? 409 : 200);
 }
 
+async function dashboardCreateTask(
+  store: TaskStore,
+  config: QuotaFlowConfig,
+  request: Request,
+  url: URL,
+  sessions: DashboardSessions,
+): Promise<Response> {
+  const body = await dashboardWriteBody(request, url, sessions);
+  if (body instanceof Response) return body;
+  const { requestId, repository, accessMode } = body;
+  if (typeof requestId !== 'string' || !dashboardRequestIdPattern.test(requestId)) {
+    return json({ error: 'invalid_request_id' }, 400);
+  }
+  const repoPath = typeof repository === 'string' ? taskRepositories(config).get(repository) : undefined;
+  if (!repoPath) return json({ error: 'task_repository_not_configured' }, 403);
+  if (accessMode !== 'write' && accessMode !== 'read_only') {
+    return json({ error: 'invalid_access_mode' }, 400);
+  }
+  const title = typeof body.title === 'string' ? body.title.trim() : '';
+  const prompt = typeof body.prompt === 'string' ? body.prompt.trim() : '';
+  if (!title || title.length > 160 || /[\r\n\x00]/.test(title)) return json({ error: 'invalid_task_title' }, 400);
+  if (!prompt || prompt.length > 2800 || prompt.includes('\x00')) return json({ error: 'invalid_task_prompt' }, 400);
+
+  const digest = createHash('sha256').update(JSON.stringify([requestId, repository, repoPath, title, prompt, accessMode])).digest('hex');
+  const id = `qf-ui-${digest.slice(0, 32)}`;
+  const result = store.createTaskOnce({
+    id,
+    title,
+    prompt,
+    repoPath,
+    workspacePath: join(config.worktreeRoot, id),
+    accessMode,
+    eventDetail: { source: 'dashboard', actor: 'local-dashboard', repository, requestId },
+  });
+  return json({ task: taskSummary(store, result.task, config), replayed: !result.created }, result.created ? 201 : 200);
+}
+
 async function dashboardTaskAction(
   store: TaskStore,
   config: QuotaFlowConfig,
@@ -623,6 +671,38 @@ async function dashboardTaskAction(
   }
 }
 
+async function dashboardPublication(
+  store: TaskStore,
+  publisher: DashboardPublisher | undefined,
+  request: Request,
+  url: URL,
+  sessions: DashboardSessions,
+  encodedId: string,
+): Promise<Response> {
+  if (request.method !== 'GET' && request.method !== 'POST') return json({ error: 'method_not_allowed' }, 405);
+  const body = request.method === 'POST' ? await dashboardWriteBody(request, url, sessions) : null;
+  if (body instanceof Response) return body;
+  if (!publisher) return json({ error: 'publisher_unavailable' }, 503);
+  let taskId: string;
+  try {
+    taskId = decodeURIComponent(encodedId);
+  } catch {
+    return json({ error: 'invalid_task_id' }, 400);
+  }
+  const task = store.findTask(taskId);
+  if (!task) return json({ error: 'task_not_found' }, 404);
+  try {
+    if (!body) return json(await publisher.preview(task));
+    if (typeof body.requestId !== 'string' || !dashboardRequestIdPattern.test(body.requestId)) {
+      return json({ error: 'invalid_request_id' }, 400);
+    }
+    return json(await publisher.publish(task, body.confirmation, body.requestId));
+  } catch (error) {
+    if (error instanceof DashboardPublishError) return json({ error: error.code }, error.status);
+    return json({ error: 'publisher_unavailable' }, 503);
+  }
+}
+
 async function dashboardGitHubAction(
   request: Request,
   url: URL,
@@ -633,7 +713,7 @@ async function dashboardGitHubAction(
   if (body instanceof Response) return body;
   if (!handler) return json({ error: 'github_action_unavailable' }, 503);
   const action = body.action;
-  if (action !== 'approve' && action !== 'merge') {
+  if (action !== 'approve' && action !== 'merge' && action !== 'ready') {
     return json({ error: 'invalid_action' }, 400);
   }
   if (
@@ -691,15 +771,21 @@ function dashboardHandler(
   workerStarter: DashboardWorkerStarter | undefined,
   workerLogDirectory: string | undefined,
   githubActionHandler: DashboardGitHubActionHandler | undefined,
+  publisher: DashboardPublisher | undefined,
 ) {
   const writeActions = ['cancel', 'retry', ...(workerStarter ? ['start'] : [])];
-  const githubActions = githubActionHandler ? ['approve', 'merge'] : [];
+  const githubActions = githubActionHandler ? ['approve', 'merge', 'ready'] : [];
   const githubRepositories = githubActionHandler
     ? (config.githubProjects ?? []).map((project) => project.repository.toLowerCase()).sort()
     : [];
   const route = async function route(request: Request): Promise<Response> {
     const url = new URL(request.url);
+    const publication = /^\/api\/tasks\/([^/]+)\/publication$/.exec(url.pathname);
+    if (publication) return dashboardPublication(store, publisher, request, url, sessions, publication[1]!);
     if (url.pathname === '/api/task-history') return dashboardTaskHistory(store, config, request, url, sessions);
+    if (request.method === 'POST' && url.pathname === '/api/tasks') {
+      return dashboardCreateTask(store, config, request, url, sessions);
+    }
     if (request.method === 'POST' && url.pathname === '/api/github/actions') {
       return dashboardGitHubAction(request, url, sessions, githubActionHandler);
     }
@@ -770,7 +856,7 @@ function dashboardHandler(
         ...log,
       });
     }
-    const taskMatch = /^\/api\/tasks\/([^/]+)$/.exec(url.pathname);
+    const taskMatch = /^\/api\/tasks\/([^/]+)(\/checkpoint)?$/.exec(url.pathname);
     if (taskMatch) {
       let taskId: string;
       try {
@@ -780,11 +866,24 @@ function dashboardHandler(
       }
       const task = store.findTask(taskId);
       if (!task) return json({ error: 'task_not_found' }, 404);
+      if (taskMatch[2]) {
+        const checkpoint = task.checkpoint;
+        if (!checkpoint || task.accessMode !== 'write') return json({ error: 'checkpoint_unavailable' }, 404);
+        try {
+          return json({ checkpoint, ...checkpointChanges(task.repoPath, checkpoint) });
+        } catch {
+          return json({ error: 'checkpoint_unavailable' }, 409);
+        }
+      }
       const events = store.events(task.id);
       const attempts = store.attempts(task.id);
       return json({
         generatedAt: Date.now(),
         task,
+        canPublish: Boolean(
+          publisher && task.status === 'completed' && task.accessMode === 'write' && task.checkpoint
+          && config.githubProjects?.some((project) => project.repoPath === task.repoPath),
+        ),
         attempts,
         workflowPhase: dashboardTaskPhase(task.status, attempts),
         attemptLimit: MAX_ATTEMPTS_PER_TASK,
@@ -841,16 +940,21 @@ export function startDashboardServer(
     throw new Error('Dashboard port must be an integer between 0 and 65535');
   }
   const sessions = new DashboardSessions(options.sessionTtlMs ?? 28_800_000, Date.now);
+  const handle = dashboardHandler(
+    store,
+    config,
+    sessions,
+    options.workerStarter,
+    options.workerLogDirectory,
+    options.githubActionHandler,
+    options.publisher,
+  );
   return Bun.serve({
     hostname: host,
     port,
-    fetch: dashboardHandler(
-      store,
-      config,
-      sessions,
-      options.workerStarter,
-      options.workerLogDirectory,
-      options.githubActionHandler,
-    ),
+    fetch(request, server) {
+      if (new URL(request.url).pathname.endsWith('/publication')) server.timeout(request, 120);
+      return handle(request);
+    },
   });
 }

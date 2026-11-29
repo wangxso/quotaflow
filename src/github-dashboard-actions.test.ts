@@ -55,6 +55,50 @@ function setup() {
   return { db, store: new TaskStore(db) };
 }
 
+test('dashboard marks a draft ready only after verifying its current head in GraphQL', async () => {
+  const { db, store } = setup();
+  try {
+    let draft = true;
+    let graphqlHead = 'd'.repeat(40);
+    let mutations = 0;
+    const fetcher: typeof fetch = async (input, init) => {
+      const url = String(input);
+      if (url.endsWith('/pulls/141')) return json({ ...pullPayload(), draft });
+      if (url.includes('/check-runs?')) return json({ check_runs: pullPayload().checks });
+      if (url.includes('/reviews?')) return json([]);
+      if (url.endsWith('/graphql')) {
+        const body = JSON.parse(String(init?.body));
+        if (body.query.startsWith('query')) {
+          return json({
+            data: { repository: { pullRequest: { id: 'PR_fixture', headRefOid: graphqlHead, state: 'OPEN', isDraft: draft } } },
+          });
+        }
+        expect(body.variables).toEqual({ id: 'PR_fixture' });
+        mutations++;
+        draft = false;
+        return json({ data: { markPullRequestReadyForReview: { pullRequest: { headRefOid: headSha, isDraft: draft } } } });
+      }
+      throw new Error('Unexpected GitHub request ' + url);
+    };
+    const input = {
+      action: 'ready' as const, repository: 'wangxso/mcarplay', pullNumber: 141, expectedHeadSha: headSha,
+      requestId: 'draft-stale-head', actor: 'local-dashboard',
+    };
+    const dependencies = { store, token: 'fixture-token', fetcher, allowedBranchPrefixes: ['quotaflow/'] };
+    await expect(executeDashboardGitHubAction(input, dependencies)).rejects.toMatchObject({ code: 'head_sha_changed' });
+    expect(mutations).toBe(0);
+    graphqlHead = headSha;
+    const confirm = { ...input, requestId: 'draft-current-head' };
+    const result = await executeDashboardGitHubAction(confirm, dependencies);
+    expect(result.outcome.result).toMatchObject({ ready: true });
+    expect(result.gate?.evaluation.reasons.some((reason) => reason.code === 'draft')).toBe(false);
+    expect((await executeDashboardGitHubAction(confirm, dependencies)).status).toBe('replayed');
+    expect(mutations).toBe(1);
+  } finally {
+    db.close();
+  }
+});
+
 test('dashboard Bot approval is exact-head, audited and not replayed externally', async () => {
   const { db, store } = setup();
   try {

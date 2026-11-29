@@ -88,10 +88,18 @@ export const dashboardHtml = `<!doctype html>
           <section class="panel workflow-panel" aria-labelledby="task-workflow-title">
             <div class="panel-heading">
               <h2 id="task-workflow-title">任务流转</h2>
-              <small id="task-workflow-context" class="flow-context">正在读取任务</small>
+              <div class="task-tools">
+                <small id="task-workflow-context" class="flow-context">正在读取任务</small>
+                <button class="primary-button" type="button" data-create-task aria-haspopup="dialog" hidden>创建任务</button>
+              </div>
             </div>
             <ol id="task-workflow" class="flow-steps" aria-label="任务流转阶段"></ol>
             <p id="task-workflow-note" class="workflow-note">点击阶段可查看对应任务。</p>
+            <dl class="workflow-roles">
+              <div><dt>协调者</dt><dd>发起任务，验收结果，确认批准和合并。</dd></div>
+              <div><dt>执行者</dt><dd>在独立工作树修改代码、测试并保存检查点。</dd></div>
+              <div><dt>审查者</dt><dd>以只读任务核对改动，提交审查结论。</dd></div>
+            </dl>
           </section>
 
           <section class="panel workflow-panel" aria-labelledby="gate-workflow-title">
@@ -160,7 +168,10 @@ export const dashboardHtml = `<!doctype html>
           <div class="panel-heading panel-heading-wrap">
             <div class="task-heading">
               <h2>任务队列</h2>
-              <button id="history-clear-button" class="text-button" type="button" hidden>清除历史记录</button>
+              <div class="task-tools">
+                <button class="primary-button" type="button" data-create-task aria-haspopup="dialog" hidden>创建任务</button>
+                <button id="history-clear-button" class="text-button" type="button" hidden>清除历史记录</button>
+              </div>
             </div>
             <div class="task-tools">
               <label class="search-field">
@@ -180,6 +191,14 @@ export const dashboardHtml = `<!doctype html>
                 </select>
               </label>
               <label class="select-field">
+                <span class="sr-only">任务角色筛选</span>
+                <select id="task-role-filter">
+                  <option value="">全部角色</option>
+                  <option value="write">执行者</option>
+                  <option value="read_only">审查者</option>
+                </select>
+              </label>
+              <label class="select-field">
                 <span class="sr-only">执行通道筛选</span>
                 <select id="task-lane-filter">
                   <option value="">全部执行通道</option>
@@ -195,7 +214,7 @@ export const dashboardHtml = `<!doctype html>
                   <th>任务</th>
                   <th>阶段与状态</th>
                   <th>优先级</th>
-                  <th>模式</th>
+                  <th>任务角色</th>
                   <th>更新时间</th>
                   <th>操作</th>
                 </tr>
@@ -208,6 +227,7 @@ export const dashboardHtml = `<!doctype html>
       </section>
 
       <section class="view" data-view-panel="github" aria-labelledby="view-title">
+        <div id="github-notice" class="history-notice" role="status" hidden></div>
         <div id="github-metrics" class="metrics metrics-compact" aria-label="合并门禁指标"></div>
         <div class="overview-grid gate-layout">
           <section class="panel panel-wide">
@@ -305,22 +325,20 @@ export const dashboardHtml = `<!doctype html>
         <p class="guide-summary"><strong>机器人批准</strong>由仓库安装的 GitHub App 为当前提交发出正式批准。合并请求的作者也可以发起这个操作，因为 GitHub 上的批准来自 App 的账号。请先核对代码和测试。仓库配置允许时，这条批准计入 QuotaFlow 的独立审查，最终合并还需要你单独确认。</p>
         <ol class="guide-steps">
           <li>
-            <h3>创建并启动任务</h3>
-            <p>在 QuotaFlow 源码目录运行以下命令，将仓库路径和任务说明替换成你的内容。</p>
-            <pre><code>bun run src/cli.ts task add "修复设置保存" --repo "/path/to/project" --prompt "修复保存失败并验证重启后的设置"</code></pre>
-            <p>在「任务」打开新任务，依次点「启动执行」和「确认启动」。如果任务进入等待，查看详情里的「下一步」。</p>
+            <h3>协调者创建并启动任务</h3>
+            <p>在「工作流」或「任务」点「创建任务」，选仓库和角色，写清目标与验收条件。需要改代码时选「执行者」，只检查时选「审查者」。保存后在任务详情依次点「启动执行」和「确认启动」。如果任务进入等待，查看「下一步」。</p>
           </li>
           <li>
-            <h3>验收结果并发起合并请求</h3>
-            <p>任务完成后核对改动和测试结果。运行 <code>bun run src/cli.ts task show 任务编号</code> 可查看工作树路径和完整检查点。验收通过后，将该提交推送到仓库允许的分支，在 GitHub 发起合并请求。</p>
+            <h3>执行者交付，协调者验收</h3>
+            <p>执行者在独立工作树修改代码并运行测试。协调者在任务详情点「查看改动」核对结果，验收后点「发布到 GitHub」并确认目标。工作台使用本机登录的 GitHub 用户推送检查点并创建合并请求。关联的修复任务可发布回原请求。</p>
           </li>
           <li>
             <h3>标为可供审查并核对检查</h3>
-            <p>已有合并请求时从这里开始。在 GitHub 把草稿标为可供审查，再在「合并门禁」找对应的最新记录。等待当前提交的必需检查通过。若检查失败或有人请求修改，按「原因」和「下一步」处理。修复推送后，从这一步重新核对新提交。</p>
+            <p>到「合并门禁」查看本次提交。工作台发起的请求可直接接受审查。已有草稿时，协调者点「标为可供审查」并确认目标。等待必需检查通过，再处理「原因」和「下一步」中的待办。修复发布后，重新核对新提交。</p>
           </li>
           <li>
-            <h3>确认独立批准</h3>
-            <p>核对当前提交的差异、检查结果和审查意见。如果还缺独立审查，点「机器人批准」，输入弹窗显示的完整目标 <code>所有者/仓库#编号@提交SHA</code>，再点「确认批准」。也可以请另一位有审查权限的人在 GitHub 批准同一提交。</p>
+            <h3>审查者只读复核，协调者确认批准</h3>
+            <p>在「合并门禁」打开关联的只读审查任务，启动后查看审查结论。确认改动、检查结果和审查意见后，如果还缺独立批准，点「机器人批准」，输入弹窗显示的完整目标 <code>所有者/仓库#编号@提交SHA</code>，再点「确认批准」。也可以请另一位有审查权限的人在 GitHub 批准同一提交。</p>
           </li>
           <li>
             <h3>确认合并并查看结果</h3>
@@ -329,6 +347,28 @@ export const dashboardHtml = `<!doctype html>
         </ol>
       </div>
     </div>
+  </dialog>
+
+  <dialog id="create-task-dialog" class="action-dialog" aria-labelledby="create-task-title">
+    <form id="create-task-form" method="dialog" class="action-dialog-shell" novalidate>
+      <h2 id="create-task-title">创建任务</h2>
+      <div class="create-task-fields">
+        <label><span>项目仓库</span><select id="create-task-repository" required></select></label>
+        <label><span>任务角色</span>
+          <select id="create-task-role">
+            <option value="write">执行者 · 修改代码</option>
+            <option value="read_only">审查者 · 只读检查</option>
+          </select>
+        </label>
+        <label><span>任务标题</span><input id="create-task-name" type="text" maxlength="160" required autofocus></label>
+        <label><span>任务要求</span><textarea id="create-task-prompt" rows="5" maxlength="2800" placeholder="描述目标、约束和验收条件" required></textarea></label>
+      </div>
+      <div id="create-task-error" class="action-dialog-error" role="alert" hidden></div>
+      <div class="action-dialog-buttons">
+        <button id="create-task-cancel" class="secondary-button" type="button">取消</button>
+        <button id="create-task-confirm" class="primary-button" type="submit">创建任务</button>
+      </div>
+    </form>
   </dialog>
 
   <dialog id="task-dialog" class="task-dialog" aria-labelledby="dialog-title">
@@ -572,6 +612,12 @@ button.flow-card:hover, .flow-card[data-state="current"] { border-color: rgba(14
 .flow-count { color: var(--mint); font: 600 16px/1.1 var(--mono); }
 .flow-marker { color: var(--mint); font-size: 10px; }
 .workflow-note { margin: 0; padding: 0 15px 14px; color: var(--muted); font-size: 11px; line-height: 1.5; }
+.workflow-roles {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(min(205px, 100%), 1fr)); gap: 10px;
+  margin: 0; padding: 12px 15px; border-top: 1px solid var(--line-soft);
+}
+.workflow-roles dt { margin-bottom: 4px; font-size: 12px; font-weight: 600; }
+.workflow-roles dd { margin: 0; color: var(--muted); font-size: 11px; line-height: 1.5; }
 .flow-return {
   display: flex; align-items: center; gap: 12px; margin: 0 15px 15px; padding: 9px 11px;
   border: 1px dashed var(--line); color: var(--muted); font-size: 11px;
@@ -614,7 +660,7 @@ button.flow-card:hover, .flow-card[data-state="current"] { border-color: rgba(14
 .map-item small { display: block; margin-top: 6px; color: var(--muted); font: 10px/1.5 var(--mono); }
 .task-tools { display: flex; gap: 9px; flex-wrap: wrap; }
 .task-heading { display: grid; justify-items: start; gap: 7px; }
-.task-heading button { padding-inline: 0; }
+.task-heading .text-button { padding-inline: 0; }
 .history-notice { padding: 10px 15px; color: var(--mint); background: var(--mint-dim); font-size: 12px; }
 .search-field input, .select-field select {
   height: 36px; border: 1px solid var(--line); background: var(--bg-raised); color: var(--text); padding: 0 11px; font-size: 12px;
@@ -676,7 +722,6 @@ button.flow-card:hover, .flow-card[data-state="current"] { border-color: rgba(14
 .guide-steps li::marker { color: var(--mint); font-weight: 600; }
 .guide-steps p { margin-bottom: 0; color: var(--muted); }
 .guide-steps code { color: var(--text); font-family: var(--mono); overflow-wrap: anywhere; }
-.guide-steps pre { margin: 8px 0; padding: 9px 10px; border: 1px solid var(--line); background: var(--bg-raised); font-size: 12px; line-height: 1.5; white-space: pre-wrap; }
 .detail-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
 .task-flow { margin-bottom: 14px; border: 1px solid var(--line); background: var(--bg-raised); }
 .task-flow .flow-card { background: var(--panel); }
@@ -725,6 +770,14 @@ button.flow-card:hover, .flow-card[data-state="current"] { border-color: rgba(14
 .action-dialog-shell { padding: 22px; }
 .action-dialog-shell h2 { margin-bottom: 10px; }
 .action-dialog-shell p { color: var(--muted); font-size: 12px; line-height: 1.6; }
+.create-task-fields { display: grid; gap: 12px; margin-bottom: 12px; }
+.create-task-fields label { display: grid; gap: 6px; min-width: 0; color: var(--muted); font-size: 12px; }
+.create-task-fields input, .create-task-fields select, .create-task-fields textarea {
+  width: 100%; min-height: 36px; padding: 8px 10px; border: 1px solid var(--line);
+  background: var(--bg-raised); color: var(--text); font: inherit;
+}
+.create-task-fields textarea { resize: vertical; }
+.create-task-fields textarea:focus-visible { outline: 2px solid var(--mint); outline-offset: 3px; }
 .history-scope { display: grid; gap: 6px; color: var(--muted); font-size: 12px; }
 .action-dialog-shell #history-preview { margin: 12px 0 8px; color: var(--text); }
 .github-action-target {
@@ -973,6 +1026,63 @@ function requestId() {
   return Date.now().toString(36) + '-' + Math.random().toString(36).slice(2);
 }
 
+let pendingCreation = null;
+
+function openCreateTask() {
+  const repositories = state.config?.taskRepositories || [];
+  if (!state.session || !repositories.length) return;
+  const form = $('#create-task-form');
+  form.reset();
+  const repository = $('#create-task-repository');
+  repository.replaceChildren(...repositories.map((name) => {
+    const option = element('option', null, name);
+    option.value = name;
+    return option;
+  }));
+  if (repositories.includes(state.project)) repository.value = state.project;
+  $('#create-task-error').hidden = true;
+  pendingCreation = null;
+  $('#create-task-dialog').showModal();
+}
+
+async function createTask(event) {
+  event.preventDefault();
+  const confirm = $('#create-task-confirm');
+  const session = state.session;
+  if (confirm.disabled || !session) return;
+  const fields = {
+    repository: $('#create-task-repository').value,
+    accessMode: $('#create-task-role').value,
+    title: $('#create-task-name').value.trim(),
+    prompt: $('#create-task-prompt').value.trim(),
+  };
+  const errorBox = $('#create-task-error');
+  const payload = JSON.stringify(fields);
+  if (pendingCreation?.payload !== payload) pendingCreation = { payload, id: requestId() };
+  const controls = Array.from($('#create-task-form').elements);
+  controls.forEach((control) => { control.disabled = true; });
+  errorBox.hidden = true;
+  try {
+    const response = await fetch('/api/tasks', {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: { 'content-type': 'application/json', 'x-quotaflow-csrf': session.csrfToken },
+      body: JSON.stringify({ ...fields, requestId: pendingCreation.id }),
+    });
+    const result = await response.json().catch(() => ({}));
+    if (!response.ok) throw requestError(result, response.status);
+    $('#create-task-dialog').close();
+    showTaskPhase('');
+    void refresh();
+    void openTask(result.task.id);
+  } catch (error) {
+    errorBox.textContent = errorMessage(error, '创建结果待确认，请重试当前请求');
+    errorBox.hidden = false;
+  } finally {
+    controls.forEach((control) => { control.disabled = false; });
+  }
+}
+
 function showActionConfirmation(task, action) {
   const cancel = action === 'cancel';
   const start = action === 'start';
@@ -1043,30 +1153,43 @@ function githubConfirmTarget(gate) {
   return gate.repository + '#' + gate.pullNumber + '@' + gate.headSha;
 }
 
-function showGithubActionConfirmation(gate, action) {
-  const target = githubConfirmTarget(gate);
-  state.pendingGithubAction = {
-    gate,
-    action,
-    target,
-    requestId: requestId(),
-  };
-  const approve = action === 'approve';
-  $('#github-action-title').textContent = approve ? '提交机器人批准' : '合并请求确认';
-  $('#github-action-message').textContent = approve
-    ? '请先核对改动和检查结果。工作台会复核当前提交，以仓库的 GitHub App 身份提交正式批准。合并需单独确认。'
-    : '将为当前提交创建合并提交。合并前会复核自动检查、审查结果和可合并状态。当前提交变化或未通过门禁时会停止。';
-  $('#github-action-target').textContent = target;
+function showGithubConfirmation(pending, title, message, label, danger = false) {
+  state.pendingGithubAction = { ...pending, requestId: requestId() };
+  $('#github-action-title').textContent = title;
+  $('#github-action-message').textContent = message;
+  $('#github-action-target').textContent = pending.target;
   $('#github-action-input').value = '';
-  $('#github-action-input').placeholder = target;
+  $('#github-action-input').placeholder = pending.target;
   $('#github-action-error').hidden = true;
   $('#github-action-error').textContent = '';
-  $('#github-action-confirm').textContent = approve ? '确认批准' : '确认合并';
-  $('#github-action-confirm').className = approve ? 'primary-button' : 'danger-button';
+  $('#github-action-confirm').textContent = label;
+  $('#github-action-confirm').className = danger ? 'danger-button' : 'primary-button';
   $('#github-action-confirm').disabled = false;
   $('#github-action-cancel').disabled = false;
   $('#github-action-dialog').showModal();
   $('#github-action-input').focus();
+}
+
+function showGithubActionConfirmation(gate, action) {
+  if (action === 'ready') {
+    showGithubConfirmation(
+      { gate, action, target: githubConfirmTarget(gate) },
+      '标为可供审查',
+      '工作台会核对当前提交，再把此草稿转为可供审查。',
+      '确认转为可供审查',
+    );
+    return;
+  }
+  const approve = action === 'approve';
+  showGithubConfirmation(
+    { gate, action, target: githubConfirmTarget(gate) },
+    approve ? '提交机器人批准' : '合并请求确认',
+    approve
+      ? '请先核对改动和检查结果。工作台会复核当前提交，以仓库的 GitHub App 身份提交正式批准。合并需单独确认。'
+      : '将为当前提交创建合并提交。合并前会复核自动检查、审查结果和可合并状态。当前提交变化或未通过门禁时会停止。',
+    approve ? '确认批准' : '确认合并',
+    !approve,
+  );
 }
 
 async function executeGithubAction() {
@@ -1074,6 +1197,8 @@ async function executeGithubAction() {
   const session = state.session;
   const input = $('#github-action-input');
   const errorBox = $('#github-action-error');
+  const confirm = $('#github-action-confirm');
+  if (confirm.disabled) return;
   if (!pending || !session) {
     errorBox.textContent = '工作台会话不可用，请刷新后重试';
     errorBox.hidden = false;
@@ -1084,27 +1209,32 @@ async function executeGithubAction() {
     errorBox.hidden = false;
     return;
   }
-  const confirm = $('#github-action-confirm');
   const cancel = $('#github-action-cancel');
   confirm.disabled = true;
   cancel.disabled = true;
   errorBox.hidden = true;
   try {
-    const response = await fetch('/api/github/actions', {
+    const publishing = pending.action === 'publish';
+    const path = publishing ? '/api/tasks/' + encodeURIComponent(pending.taskId) + '/publication' : '/api/github/actions';
+    const payload = publishing ? {
+      confirmation: pending.publication,
+      requestId: pending.requestId,
+    } : {
+      action: pending.action,
+      repository: pending.gate.repository,
+      pullNumber: pending.gate.pullNumber,
+      expectedHeadSha: pending.gate.headSha,
+      confirmTarget: pending.target,
+      requestId: pending.requestId,
+    };
+    const response = await fetch(path, {
       method: 'POST',
       credentials: 'same-origin',
       headers: {
         'content-type': 'application/json',
         'x-quotaflow-csrf': session.csrfToken,
       },
-      body: JSON.stringify({
-        action: pending.action,
-        repository: pending.gate.repository,
-        pullNumber: pending.gate.pullNumber,
-        expectedHeadSha: pending.gate.headSha,
-        confirmTarget: pending.target,
-        requestId: pending.requestId,
-      }),
+      body: JSON.stringify(payload),
     });
     const body = await response.json().catch(() => ({}));
     if (!response.ok) throw requestError(body, response.status);
@@ -1112,6 +1242,21 @@ async function executeGithubAction() {
       throw new DashboardRequestError('该请求此前执行失败，请先核对仓库状态');
     }
     $('#github-action-dialog').close();
+    const notice = $('#github-notice');
+    if (publishing) {
+      notice.textContent = '已发布 ' + body.repository + ' #' + body.pullNumber + ' · ' + shortSha(body.head)
+        + '。等待当前提交的检查和审查结果。';
+      notice.hidden = false;
+      state.pendingGithubAction = null;
+      showRelatedGate({ repository: body.repository, pullNumber: body.pullNumber, headSha: body.head });
+      await refresh();
+      return;
+    }
+    const pull = body.repository + ' #' + body.pullNumber;
+    notice.textContent = pending.action === 'merge'
+      ? '已合并 ' + pull + ' · 合并提交 ' + shortSha(body.mergeCommitSha)
+      : (pending.action === 'ready' ? '已标为可供审查 ' : '已提交机器人批准 ') + pull;
+    notice.hidden = false;
     state.pendingGithubAction = null;
     await refresh();
   } catch (error) {
@@ -1361,6 +1506,7 @@ function selectView(view) {
 
 function renderAll() {
   $('#history-clear-button').hidden = !state.session?.historyClear;
+  $$('[data-create-task]').forEach((button) => { button.hidden = !(state.session && state.config?.taskRepositories?.length); });
   populateProjectFilter();
   populateLaneFilter();
   renderOverview();
@@ -1380,6 +1526,7 @@ function metricCard(label, value, detail, tone) {
 
 function showTaskPhase(phase) {
   $('#task-phase-filter').value = phase;
+  $('#task-role-filter').value = '';
   $('#task-status-filter').value = '';
   $('#task-search').value = '';
   selectView('tasks');
@@ -1533,7 +1680,8 @@ function populateLaneFilter() {
 
 function renderTasks() {
   const phase = $('#task-phase-filter').value;
-  const tasks = visibleTasks().filter((task) => !phase || task.workflowPhase === phase);
+  const role = $('#task-role-filter').value;
+  const tasks = visibleTasks().filter((task) => (!phase || task.workflowPhase === phase) && (!role || task.accessMode === role));
   populateStatusFilter(tasks);
   const search = $('#task-search').value.trim().toLowerCase();
   const status = $('#task-status-filter').value;
@@ -1551,7 +1699,8 @@ function renderTasks() {
     const statusCell = element('td');
     statusCell.append(statusNode(task.status), element('span', 'cell-sub', phaseTitle(task)));
     const priorityCell = element('td', 'priority', task.priority);
-    const modeCell = element('td', 'mono', labelFor(labels.accessMode, task.accessMode, '未知模式'));
+    const roleCell = element('td', null, labelFor(labels.taskRole, task.accessMode, '未知角色'));
+    roleCell.append(element('span', 'cell-sub', labelFor(labels.accessMode, task.accessMode, '未知模式')));
     const updatedCell = element('td', 'mono', formatRelative(task.updatedAt));
     const actionCell = element('td');
     const inspect = element('button', 'text-button', '查看详情 →');
@@ -1561,7 +1710,7 @@ function renderTasks() {
       openTask(task.id);
     });
     actionCell.append(inspect);
-    row.append(taskCell, statusCell, priorityCell, modeCell, updatedCell, actionCell);
+    row.append(taskCell, statusCell, priorityCell, roleCell, updatedCell, actionCell);
     body.append(row);
   });
   $('#task-empty').hidden = items.length > 0;
@@ -1650,6 +1799,12 @@ function renderGithub() {
       actions,
     );
     row.children[2].append(statusNode(gateStatus, labelFor(labels.gateStatus, gateStatus)));
+    if (!closed && reasonCodes.includes('draft') && state.session?.githubActions?.includes('ready') && writesEnabled) {
+      const ready = element('button', 'text-button', '标为可供审查');
+      ready.type = 'button';
+      ready.addEventListener('click', () => showGithubActionConfirmation(gate, 'ready'));
+      actions.append(ready);
+    }
     if (
       !closed && reviewStatus(gate) === 'missing'
       && state.session?.githubActions?.includes('approve')
@@ -1794,9 +1949,10 @@ function nextTaskStep(detail, active, reachedLimit, origin) {
     case 'cancelling':
       return ['等待执行停止', '确认进程停止后，任务将记录取消结果。'];
     case 'completed':
-      if (origin?.kind === 'independent_review') return ['复核审查结果', '查看执行记录完成审查，并返回关联门禁核对当前提交。'];
-      if (origin) return ['检查修复结果', '查看本地检查点。修复经授权推送后，新提交会重新过门禁。'];
-      return ['查看结果', '在执行记录和检查点中查看本次任务结果。'];
+      if (origin?.kind === 'independent_review') return ['复核审查结论', '读完审查结论后，返回关联门禁核对当前提交。'];
+      if (task.accessMode === 'read_only') return ['复核审查结论', '查看本次只读任务的审查结论。'];
+      if (origin) return ['检查修复结果', '查看检查点改动。修复经授权推送后，新提交会重新过门禁。'];
+      return ['验收执行结果', '查看执行结果和检查点改动。'];
     case 'failed':
       return ['排查失败', '查看执行记录和日志，处理失败原因后重新入队。'];
     case 'cancelled':
@@ -1907,6 +2063,90 @@ function taskFlow(detail) {
 let taskDetailLoad = 0;
 let taskFlowLoad = 0;
 
+function taskOutput(detail) {
+  const outcome = detail.events.findLast((event) => event.kind === 'attempt_finished');
+  const output = outcome?.detail?.agentOutput;
+  const block = detailBlock(
+    detail.task.accessMode === 'read_only' ? '审查结论' : '执行结果',
+    element('pre', 'prompt-box', output),
+  );
+  block.id = 'task-output';
+  block.hidden = typeof output !== 'string' || !output;
+  return block;
+}
+
+function taskCheckpoint(detail) {
+  const task = detail.task;
+  const body = element('div');
+  const tools = element('div', 'action-bar');
+  const button = element('button', 'secondary-button', '查看改动');
+  const result = element('pre', 'prompt-box worker-log');
+  result.hidden = true;
+  button.type = 'button';
+  button.addEventListener('click', async () => {
+    button.disabled = true;
+    result.hidden = false;
+    result.textContent = '正在读取检查点…';
+    try {
+      const diff = await api('/api/tasks/' + encodeURIComponent(task.id) + '/checkpoint');
+      if (diff.checkpoint !== task.checkpoint) throw new DashboardRequestError('检查点已变化，请刷新任务详情');
+      result.textContent = (diff.text || '此检查点没有文件改动') + (diff.truncated ? '\\n\\n改动预览已截断' : '');
+      button.hidden = true;
+    } catch (error) {
+      result.textContent = errorMessage(error, '无法读取改动，请重试');
+    } finally {
+      button.disabled = false;
+    }
+  });
+  tools.append(button);
+  const published = detail.events.findLast((event) => event.kind === 'dashboard_published')?.detail;
+  if (published?.head === task.checkpoint) {
+    const gate = element('button', 'secondary-button', '查看已发布的合并请求');
+    gate.type = 'button';
+    gate.addEventListener('click', () => showRelatedGate({
+      repository: published.repository, pullNumber: published.pullNumber, headSha: published.head,
+    }));
+    tools.append(gate);
+  } else if (detail.canPublish) {
+    const publish = element('button', 'primary-button', '发布到 GitHub');
+    const failure = element('p', 'action-dialog-error');
+    failure.setAttribute('role', 'alert');
+    failure.hidden = true;
+    publish.type = 'button';
+    publish.addEventListener('click', async () => {
+      publish.disabled = true;
+      failure.hidden = true;
+      try {
+        const publication = await api('/api/tasks/' + encodeURIComponent(task.id) + '/publication');
+        if (!publish.isConnected || !$('#task-dialog').open) return;
+        if (publication.head !== task.checkpoint) throw new DashboardRequestError('检查点已变化，请刷新任务详情');
+        const action = publication.pullNumber ? '更新合并请求 #' + publication.pullNumber : '创建合并请求';
+        showGithubConfirmation(
+          { action: 'publish', taskId: task.id, target: publication.target, publication },
+          '发布检查点',
+          '发布者 ' + publication.account + '。目标分支 ' + publication.base + '。确认后推送此检查点并' + action + '。',
+          '确认发布',
+        );
+      } catch (error) {
+        failure.textContent = errorMessage(error, '无法读取发布预览，请重试');
+        failure.hidden = false;
+      } finally {
+        publish.disabled = false;
+      }
+    });
+    tools.append(publish);
+    body.append(failure);
+  }
+  body.prepend(tools);
+  body.append(result);
+  const block = detailBlock('检查点改动', body);
+  block.id = 'task-checkpoint';
+  block.dataset.checkpoint = task.checkpoint || '';
+  block.dataset.publishable = String(detail.canPublish);
+  block.hidden = task.accessMode !== 'write' || !task.checkpoint;
+  return block;
+}
+
 async function refreshOpenTaskFlow(taskId) {
   const flow = $('#task-flow');
   const dialog = $('#task-dialog');
@@ -1914,7 +2154,15 @@ async function refreshOpenTaskFlow(taskId) {
   const load = ++taskFlowLoad;
   try {
     const detail = await api('/api/tasks/' + encodeURIComponent(taskId));
-    if (load === taskFlowLoad && flow.isConnected && dialog.open && !state.pendingAction) flow.replaceWith(taskFlow(detail));
+    if (load === taskFlowLoad && flow.isConnected && dialog.open && !state.pendingAction) {
+      flow.replaceWith(taskFlow(detail));
+      $('#task-output')?.replaceWith(taskOutput(detail));
+      const checkpoint = $('#task-checkpoint');
+      if (checkpoint?.dataset.checkpoint !== (detail.task.checkpoint || '')
+        || checkpoint?.dataset.publishable !== String(detail.canPublish)) {
+        checkpoint?.replaceWith(taskCheckpoint(detail));
+      }
+    }
   } catch {
     // Keep the last recorded progress visible until the next update.
   }
@@ -1941,8 +2189,10 @@ async function openTask(taskId) {
 
     const facts = element('div');
     keyValue(facts, '优先级', detail.task.priority);
+    keyValue(facts, '任务角色', labelFor(labels.taskRole, detail.task.accessMode, '未知角色'));
     keyValue(facts, '访问模式', labelFor(labels.accessMode, detail.task.accessMode, '未知模式'));
-    keyValue(facts, '检查点', shortSha(detail.task.checkpoint));
+    keyValue(facts, '工作树路径', detail.task.workspacePath);
+    keyValue(facts, '检查点', detail.task.checkpoint || '—');
     keyValue(facts, '创建时间', formatDate(detail.task.createdAt));
     keyValue(facts, '更新时间', formatDate(detail.task.updatedAt));
     grid.append(detailBlock('任务信息', facts));
@@ -2035,7 +2285,7 @@ async function openTask(taskId) {
     grid.append(detailBlock('执行记录', workerRuns));
 
     const prompt = element('div', 'prompt-box', detail.task.prompt);
-    content.append(taskFlow(detail), grid, detailBlock('任务提示词', prompt));
+    content.append(taskFlow(detail), taskOutput(detail), taskCheckpoint(detail), grid, detailBlock('任务提示词', prompt));
 
     const handoff = element('div', 'prompt-box');
     const note = detail.handoffNote?.note;
@@ -2066,6 +2316,12 @@ async function openTask(taskId) {
 
 $$('.nav-item').forEach((button) => button.addEventListener('click', () => selectView(button.dataset.view)));
 $$('[data-open-guide]').forEach((button) => button.addEventListener('click', () => $('#guide-dialog').showModal()));
+$$('[data-create-task]').forEach((button) => button.addEventListener('click', openCreateTask));
+$('#create-task-form').addEventListener('submit', createTask);
+$('#create-task-cancel').addEventListener('click', () => $('#create-task-dialog').close());
+$('#create-task-dialog').addEventListener('cancel', (event) => {
+  if ($('#create-task-confirm').disabled) event.preventDefault();
+});
 $$('[data-open-view]').forEach((trigger) => trigger.addEventListener('click', (event) => {
   event.preventDefault();
   const view = trigger.dataset.openView;
@@ -2115,6 +2371,7 @@ for (const stage of taskStages) {
   $('#task-phase-filter').append(option);
 }
 $('#task-phase-filter').addEventListener('change', renderTasks);
+$('#task-role-filter').addEventListener('change', renderTasks);
 $('#task-search').addEventListener('input', renderTasks);
 $('#task-status-filter').addEventListener('change', renderTasks);
 $('#history-clear-button').addEventListener('click', openHistoryDialog);

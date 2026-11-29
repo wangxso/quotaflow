@@ -150,7 +150,7 @@ test('dashboard serves a guarded local API, SSE and combined filters', async () 
       status: 'ok',
       readOnly: false,
       writeActions: ['cancel', 'retry', 'start'],
-      githubActions: ['approve', 'merge'],
+      githubActions: ['approve', 'merge', 'ready'],
       githubRepositories: ['owner/other', 'owner/repo'],
     }));
 
@@ -233,7 +233,7 @@ test('dashboard serves a guarded local API, SSE and combined filters', async () 
     const invalidLimit = await fetch(new URL('/api/github?limit=bad', server.url));
     expect(invalidLimit.status).toBe(400);
     expect(await invalidLimit.json()).toEqual({ error: 'invalid_query' });
-    const method = await fetch(new URL('/api/tasks', server.url), { method: 'POST' });
+    const method = await fetch(new URL('/api/tasks', server.url), { method: 'PUT' });
     expect(method.status).toBe(405);
 
     const sessionResponse = await fetch(new URL('/api/session', server.url));
@@ -244,7 +244,7 @@ test('dashboard serves a guarded local API, SSE and combined filters', async () 
     const session = await sessionResponse.json() as { csrfToken: string };
     expect(session.csrfToken).toHaveLength(64);
     expect((session as { actions: string[] }).actions).toEqual(['cancel', 'retry', 'start']);
-    expect((session as { githubActions: string[] }).githubActions).toEqual(['approve', 'merge']);
+    expect((session as { githubActions: string[] }).githubActions).toEqual(['approve', 'merge', 'ready']);
     expect((session as { githubRepositories: string[] }).githubRepositories)
       .toEqual(['owner/other', 'owner/repo']);
     const cookie = sessionCookie!.split(';')[0]!;
@@ -446,6 +446,55 @@ test('dashboard serves a guarded local API, SSE and combined filters', async () 
     server.stop(true);
     db.close();
     rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('dashboard creates worker and reviewer tasks in configured repositories without starting them', async () => {
+  const db = openDatabase(':memory:');
+  const store = new TaskStore(db);
+  const settings = config();
+  const server = startDashboardServer(store, settings, { port: 0 });
+  try {
+    const session = await fetch(new URL('/api/session', server.url));
+    const { csrfToken } = await session.json();
+    const path = new URL('/api/tasks', server.url);
+    const fields = {
+      requestId: 'create-review-fixture',
+      repository: 'owner/repo',
+      title: ' 核对改动 ',
+      prompt: '检查提交与测试结果',
+      accessMode: 'read_only',
+    };
+    const create = (body: unknown, csrf: string = csrfToken) => fetch(path, {
+      method: 'POST',
+      headers: {
+        origin: server.url.origin,
+        cookie: session.headers.get('set-cookie')!.split(';')[0]!,
+        'content-type': 'application/json',
+        'x-quotaflow-csrf': csrf,
+      },
+      body: JSON.stringify(body),
+    });
+    expect((await create(fields, '')).status).toBe(403);
+    expect((await create({ ...fields, repository: '/tmp/arbitrary' })).status).toBe(403);
+    expect((await create({ ...fields, accessMode: 'coordinator' })).status).toBe(400);
+    expect((await create({ ...fields, title: ' ' })).status).toBe(400);
+    const responses = await Promise.all([create(fields), create(fields)]);
+    expect(responses.map((response) => response.status).sort()).toEqual([200, 201]);
+    const [first, second] = await Promise.all(responses.map((response) => response.json()));
+    expect(first.task.id).toBe(second.task.id);
+    expect(first.task).toMatchObject({ title: '核对改动', repository: 'owner/repo', accessMode: 'read_only', status: 'queued' });
+    const task = store.getTask(first.task.id);
+    expect(task.workspacePath).toBe(join(settings.worktreeRoot, task.id));
+    expect(store.events(task.id)).toMatchObject([{ kind: 'task_created', detail: { source: 'dashboard' } }]);
+    const worker = await create({ ...fields, requestId: 'create-worker-fixture', accessMode: 'write' });
+    expect(worker.status).toBe(201);
+    expect((await worker.json()).task.accessMode).toBe('write');
+    expect(store.listTasks()).toHaveLength(2);
+    expect(store.activeAttempts()).toHaveLength(0);
+  } finally {
+    server.stop(true);
+    db.close();
   }
 });
 

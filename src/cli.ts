@@ -35,6 +35,7 @@ import { startGitHubWebhookServer } from './github-webhook-server';
 import { materializeGitHubWebhookActions } from './github-webhook-actions';
 import { materializeGitHubActions } from './github-materialize';
 import { startDashboardServer } from './dashboard';
+import { localDashboardPublisher } from './dashboard-publish';
 import {
   DashboardGitHubWriteError,
   executeDashboardGitHubAction,
@@ -303,6 +304,7 @@ async function main() {
         host,
         port,
         workerLogDirectory,
+        publisher: localDashboardPublisher(store, config),
         ...(githubWritesEnabled ? {
           githubActionHandler: async (input) => {
             const project = config.githubProjects?.find((candidate) =>

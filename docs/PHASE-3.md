@@ -14,6 +14,8 @@ bun run src/cli.ts dashboard --config quotaflow.config.json
 首个切片提供：
 
 - 工作流总览展示任务入队、额度调度、受监督执行和检查点与结果。点击阶段可筛选任务。合并路径展示当前提交的检查、独立审查、人工确认，以及修复或审查任务如何回到队列。
+- 协调者可在「工作流」或「任务」创建任务，从已配置仓库中选择项目。执行者使用可写任务，审查者使用只读任务。创建后在详情中确认启动，完成后可查看执行结果、检查点改动或审查结论。
+- 对于已映射的 GitHub.com 仓库，协调者可从已完成的可写任务发布检查点。系统使用本机已登录的 GitHub CLI 用户推送和创建合并请求，GitHub App 提供草稿转审查、批准和合并操作。发布确认展示仓库、分支、检查点、目标分支和发布账号。修复任务在原提交仍匹配时快速前进到新检查点。
 - 任务详情根据任务状态和活跃尝试标记当前阶段，显示等待原因、下一步和可用操作，并保留执行记录、检查点、提示词、交接笔记和事件时间线。
 - 合并门禁默认展示每个合并请求的最近记录，支持查看历史阻断原因、计划动作和同一提交的复跑记录。已生成的审查或修复任务可与其关联提交的门禁互相跳转。
 - Budgets：预算使用、余额、活跃租约和 Lane 配置。
@@ -69,12 +71,16 @@ macOS 当前通过 `com.quotaflow.dashboard` LaunchAgent 常驻，并由现有�
 - `GET /api/session`
 - `GET /api/tasks`
 - `GET /api/tasks/:id`
+- `GET /api/tasks/:id/checkpoint`
+- `GET /api/tasks/:id/publication`
 - `GET /api/tasks/:id/workers/:requestId/log`
 - `GET /api/task-history`
 - `GET /api/github`
 - `GET /api/budgets`
 - `GET /api/config`
+- `POST /api/tasks`
 - `POST /api/tasks/:id/actions`
+- `POST /api/tasks/:id/publication`
 - `POST /api/task-history`
 - `POST /api/github/actions`
 

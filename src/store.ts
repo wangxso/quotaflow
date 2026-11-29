@@ -98,7 +98,7 @@ export interface DashboardWorkerEventInput {
   now?: number;
 }
 
-export type DashboardGitHubActionKind = 'approve' | 'merge';
+export type DashboardGitHubActionKind = 'approve' | 'merge' | 'ready';
 
 export interface DashboardGitHubActionAuditInput {
   action: DashboardGitHubActionKind;
@@ -1388,6 +1388,14 @@ export class TaskStore {
         return { task: updated, replayed: false };
       }
       throw new Error(`Unsupported dashboard action ${(input as { action?: string }).action ?? 'unknown'}`);
+    }).immediate();
+  }
+
+  recordDashboardPublication(taskId: string, requestId: string, detail: Record<string, unknown>): void {
+    this.db.transaction(() => {
+      const published = this.events(taskId).some((event) =>
+        event.kind === 'dashboard_published' && event.detail.requestId === requestId);
+      if (!published) this.#event(taskId, null, 'dashboard_published', { ...detail, requestId });
     }).immediate();
   }
 
