@@ -353,14 +353,39 @@ export function normalizeConfig(value: unknown, file: string): QuotaFlowConfig {
   };
 }
 
-export function loadConfig(file = process.env.QUOTAFLOW_CONFIG ?? 'quotaflow.config.json'): QuotaFlowConfig {
+export function createConfigReader(file: string) {
   const path = resolve(file);
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(readFileSync(path, 'utf8'));
-  } catch (error) {
-    const detail = error instanceof Error ? error.message : 'unknown read error';
-    throw new Error(`Could not read QuotaFlow config ${path}: ${detail}`);
-  }
-  return normalizeConfig(parsed, path);
+  let previous: { contents: string; raw: Record<string, unknown>; config: QuotaFlowConfig } | undefined;
+  return () => {
+    let contents: string;
+    let parsed: unknown;
+    try {
+      contents = readFileSync(path, 'utf8');
+      if (previous?.contents === contents) return previous;
+      parsed = JSON.parse(contents);
+    } catch (error) {
+      const detail = error instanceof Error ? error.message : 'unknown read error';
+      throw new Error(`Could not read QuotaFlow config ${path}: ${detail}`);
+    }
+    const config = normalizeConfig(parsed, path);
+    previous = { contents, raw: parsed as Record<string, unknown>, config };
+    return previous;
+  };
+}
+
+export function loadConfig(file = process.env.QUOTAFLOW_CONFIG ?? 'quotaflow.config.json'): QuotaFlowConfig {
+  return createConfigReader(file)().config;
+}
+
+export function runtimeConfigReader(read: ReturnType<typeof createConfigReader>, initial: QuotaFlowConfig) {
+  let active = initial;
+  return () => {
+    try {
+      const next = read().config;
+      if (next.database === initial.database && next.worktreeRoot === initial.worktreeRoot) active = next;
+    } catch {
+      // A service can keep using the last valid configuration during an external edit.
+    }
+    return active;
+  };
 }

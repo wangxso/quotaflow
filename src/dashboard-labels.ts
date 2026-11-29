@@ -194,5 +194,11 @@ export const dashboardLabels = {
     merge_not_completed: '合并未完成，请核对远程仓库状态',
     method_not_allowed: '请求方式不受支持',
     internal_error: '工作台暂时无法处理请求',
+    settings_unavailable: '此工作台实例未连接到配置文件。',
+    settings_read_failed: '无法读取配置文件，请核对文件内容和权限。',
+    settings_write_failed: '无法写入配置文件，请核对文件权限。',
+    settings_changed: '配置已在其他窗口或程序中更新。请重新读取后再保存。',
+    settings_invalid: '请核对设置中的必填项和值。',
+    settings_endpoint: '服务地址请使用 HTTP 或 HTTPS，凭据请配置在启动环境中。',
   },
 };

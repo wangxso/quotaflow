@@ -1,4 +1,5 @@
 import { dashboardLabels } from './dashboard-labels';
+import { dashboardSettingsCss, dashboardSettingsHtml, dashboardSettingsJs } from './dashboard-settings-assets';
 import { dashboardTaskStages } from './dashboard-workflow';
 import { dashboardHistoryClearedEvent } from './store';
 
@@ -18,25 +19,36 @@ export const dashboardHtml = `<!doctype html>
         <span class="brand-mark" aria-hidden="true"></span>
         <span>
           <strong>QuotaFlow</strong>
-          <small>本地工作台</small>
         </span>
       </a>
 
-      <p class="sidebar-section">工作区</p>
-      <nav class="nav" aria-label="工作台导航">
-        <button class="nav-item is-active" type="button" data-view="overview" aria-current="page">
-          <span>工作流</span>
-        </button>
-        <button class="nav-item" type="button" data-view="tasks">
-          <span>任务</span>
-        </button>
-        <button class="nav-item" type="button" data-view="github">
-          <span>合并门禁</span>
-        </button>
-        <button class="nav-item" type="button" data-view="budgets">
-          <span>预算</span>
-        </button>
-      </nav>
+      <label class="workspace-picker">
+        <span>当前项目</span>
+        <select id="project-filter">
+          <option value="">全部项目</option>
+        </select>
+      </label>
+
+      <div class="sidebar-navigation">
+        <p class="sidebar-section">工作区</p>
+        <nav class="nav" aria-label="工作台导航">
+          <button class="nav-item is-active" type="button" data-view="overview" aria-current="page">
+            <span class="nav-icon" aria-hidden="true">⊞</span><span>工作流</span>
+          </button>
+          <button class="nav-item" type="button" data-view="tasks">
+            <span class="nav-icon" aria-hidden="true">≡</span><span>任务</span>
+          </button>
+          <button class="nav-item" type="button" data-view="github">
+            <span class="nav-icon" aria-hidden="true">⑃</span><span>合并门禁</span>
+          </button>
+          <button class="nav-item" type="button" data-view="budgets">
+            <span class="nav-icon" aria-hidden="true">◷</span><span>预算</span>
+          </button>
+          <button class="nav-item" type="button" data-view="settings">
+            <span class="nav-icon" aria-hidden="true">⚙</span><span>设置</span>
+          </button>
+        </nav>
+      </div>
 
       <section class="sidebar-recents" aria-labelledby="recent-task-label">
         <p id="recent-task-label" class="sidebar-section">最近任务</p>
@@ -44,11 +56,8 @@ export const dashboardHtml = `<!doctype html>
       </section>
 
       <div class="sidebar-note">
-        <span class="local-dot" aria-hidden="true"></span>
-        <div>
-          <strong>本地控制</strong>
-          <small>任务和合并操作需确认</small>
-        </div>
+        <span class="live-pill" data-state="connecting"><span aria-hidden="true"></span><b id="live-label">正在连接</b></span>
+        <small id="last-updated">等待数据</small>
       </div>
     </aside>
 
@@ -59,13 +68,7 @@ export const dashboardHtml = `<!doctype html>
           <p id="view-subtitle" class="view-subtitle">查看任务进展、等待原因和合并条件</p>
         </div>
         <div class="live-block">
-          <label class="project-filter">
-            <span>项目</span>
-            <select id="project-filter">
-              <option value="">全部项目</option>
-            </select>
-          </label>
-          <label class="project-filter">
+          <label class="time-filter">
             <span>时间</span>
             <select id="time-filter">
               <option value="">全部时间</option>
@@ -75,15 +78,17 @@ export const dashboardHtml = `<!doctype html>
               <option value="30d">最近 30 天</option>
             </select>
           </label>
-          <span class="live-pill" data-state="connecting"><span aria-hidden="true"></span><b id="live-label">正在连接</b></span>
           <button id="refresh-button" class="icon-button" type="button" aria-label="刷新数据" title="刷新数据">↻</button>
-          <small id="last-updated">等待数据</small>
         </div>
       </header>
 
       <div id="error-banner" class="error-banner" hidden role="alert"></div>
 
       <section class="view is-visible" data-view-panel="overview" aria-labelledby="view-title">
+        <div id="setup-banner" class="setup-banner" hidden>
+          <div><strong id="setup-title"></strong><p id="setup-description"></p></div>
+          <button id="setup-action" class="primary-button" type="button" data-open-settings="projects">打开设置</button>
+        </div>
         <div class="workflow-stack">
           <section class="panel workflow-panel" aria-labelledby="task-workflow-title">
             <div class="panel-heading">
@@ -158,6 +163,7 @@ export const dashboardHtml = `<!doctype html>
             <div>
               <h2>执行通道与仓库</h2>
             </div>
+            <button class="text-button" type="button" data-open-settings="execution">管理执行通道 <span aria-hidden="true">↗</span></button>
           </div>
           <div id="execution-map" class="execution-map"></div>
         </section>
@@ -236,6 +242,7 @@ export const dashboardHtml = `<!doctype html>
                 <h2>最近门禁</h2>
               </div>
               <div class="task-tools">
+                <button class="text-button" type="button" data-open-settings="github">集成设置</button>
                 <button class="text-button" type="button" data-open-guide aria-haspopup="dialog">操作指引</button>
                 <label class="select-field">
                   <span class="sr-only">门禁记录范围</span>
@@ -297,6 +304,7 @@ export const dashboardHtml = `<!doctype html>
               <div>
                 <h2>预算窗口</h2>
               </div>
+              <button class="text-button" type="button" data-open-settings="budgets">管理预算 <span aria-hidden="true">↗</span></button>
             </div>
             <div id="budget-list" class="budget-list"></div>
           </section>
@@ -310,6 +318,7 @@ export const dashboardHtml = `<!doctype html>
           </section>
         </div>
       </section>
+      ${dashboardSettingsHtml}
     </main>
   </div>
 
@@ -326,7 +335,7 @@ export const dashboardHtml = `<!doctype html>
         <ol class="guide-steps">
           <li>
             <h3>协调者创建并启动任务</h3>
-            <p>在「工作流」或「任务」点「创建任务」，选仓库和角色，写清目标与验收条件。需要改代码时选「执行者」，只检查时选「审查者」。保存后在任务详情依次点「启动执行」和「确认启动」。如果任务进入等待，查看「下一步」。</p>
+            <p>在「设置」添加项目和执行通道后，到「工作流」或「任务」点「创建任务」。选择仓库和角色，写清目标与验收条件，再在任务详情点「启动执行」。如果任务进入等待，查看「下一步」。</p>
           </li>
           <li>
             <h3>执行者交付，协调者验收</h3>
@@ -443,23 +452,27 @@ export const dashboardHtml = `<!doctype html>
 </html>`;
 
 export const dashboardCss = `:root {
-  --bg: #090d10;
-  --bg-raised: #0e1418;
-  --panel: rgba(16, 23, 28, 0.88);
-  --panel-strong: #121b20;
-  --line: #243139;
-  --line-soft: rgba(123, 153, 165, 0.14);
-  --text: #eef5f1;
-  --muted: #8ea1a5;
-  --faint: #5e7075;
-  --mint: #8eb7ff;
-  --mint-dim: rgba(142, 183, 255, 0.11);
-  --amber: #f0b86b;
-  --red: #ef7f78;
-  --blue: #84b9ff;
-  --shadow: 0 24px 70px rgba(0, 0, 0, 0.38);
+  --bg: #14151b;
+  --bg-raised: #1a1c25;
+  --sidebar: #101117;
+  --panel: #1c1e27;
+  --panel-strong: #242735;
+  --line: #343747;
+  --line-soft: #2a2d39;
+  --text: #eef0fa;
+  --muted: #a7abbe;
+  --faint: #82879f;
+  --mint: #b1bfff;
+  --mint-dim: rgba(159, 176, 255, 0.12);
+  --amber: #f0be84;
+  --red: #ffa4aa;
+  --red-dim: rgba(255, 148, 158, 0.08);
+  --red-line: rgba(255, 148, 158, 0.30);
+  --blue: #a5b7ff;
+  --hover: rgba(181, 192, 241, 0.07);
+  --shadow: 0 10px 26px rgba(6, 7, 13, 0.26);
   --mono: "IBM Plex Mono", "SFMono-Regular", Consolas, monospace;
-  --sans: "Avenir Next", "Helvetica Neue", ui-sans-serif, sans-serif;
+  --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei UI", sans-serif;
 }
 
 * { box-sizing: border-box; }
@@ -471,10 +484,10 @@ body {
   font-family: var(--sans);
   background: var(--bg);
 }
-button, input, select { font: inherit; }
+button, input, select, textarea { font: inherit; }
 button { color: inherit; }
 button, a, select { -webkit-tap-highlight-color: transparent; }
-button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible {
+button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible {
   outline: 2px solid var(--mint);
   outline-offset: 3px;
 }
@@ -482,37 +495,50 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
   position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px;
   overflow: hidden; clip: rect(0,0,0,0); white-space: nowrap; border: 0;
 }
-.shell { display: grid; grid-template-columns: 224px minmax(0, 1fr); min-height: 100vh; }
+.shell { display: grid; grid-template-columns: 218px minmax(0, 1fr); min-height: 100vh; }
 .sidebar {
-  position: sticky; top: 0; height: 100vh; padding: 18px 12px;
-  display: flex; flex-direction: column; gap: 20px;
+  position: sticky; top: 0; height: 100vh; padding: 16px 12px 10px;
+  display: flex; flex-direction: column; gap: 18px;
   border-right: 1px solid var(--line-soft);
-  background: rgba(7, 11, 13, 0.82);
-  backdrop-filter: blur(16px);
+  background: var(--sidebar);
 }
 .brand {
   display: flex; align-items: center; gap: 10px; color: var(--text);
-  text-decoration: none; padding: 0 8px 8px;
+  text-decoration: none; padding: 1px 7px 0;
 }
 .brand-mark {
-  width: 10px; height: 10px; background: var(--mint);
-  box-shadow: 0 0 18px rgba(142, 183, 255, 0.48);
+  position: relative; display: block; width: 29px; height: 29px; border-radius: 8px;
+  background: #a9b8ff; color: #24264b;
 }
-.brand strong { display: block; font-size: 14px; letter-spacing: -0.02em; }
-.brand small { display: block; color: var(--muted); font: 10px/1.3 var(--mono); text-transform: uppercase; letter-spacing: 0.13em; }
+.brand-mark::before, .brand-mark::after {
+  position: absolute; content: ''; width: 13px; height: 3px; border-radius: 3px; background: currentColor; transform: rotate(-39deg);
+}
+.brand-mark::before { top: 9px; left: 6px; }
+.brand-mark::after { top: 16px; right: 6px; }
+.brand strong { display: block; font-size: 16px; letter-spacing: -0.04em; }
+.workspace-picker {
+  display: grid; gap: 7px; min-width: 0; padding: 9px 10px;
+  border: 1px solid var(--line-soft); border-radius: 9px; background: var(--panel);
+}
+.workspace-picker > span { color: var(--muted); font-size: 11px; }
+.workspace-picker select {
+  width: 100%; color: var(--text); background: var(--panel); cursor: pointer;
+  border: 0; border-radius: 4px; padding: 3px 0; font-size: 12px; text-overflow: ellipsis;
+}
 .sidebar-section {
-  margin: 0; padding: 0 10px 6px; color: var(--faint);
-  font: 9px/1 var(--mono); text-transform: uppercase; letter-spacing: 0.12em;
+  margin: 0; padding: 0 10px 8px; color: var(--faint); font-size: 11px; font-weight: 550;
 }
-.nav { display: grid; gap: 6px; }
+.nav { display: grid; gap: 4px; }
 .nav-item {
-  display: block;
-  width: 100%; border: 1px solid transparent; background: transparent;
-  color: var(--muted); text-align: left; padding: 9px 11px; cursor: pointer;
-  font-size: 12px;
+  display: flex; align-items: center; gap: 10px;
+  width: 100%; min-height: 39px; border: 1px solid transparent; border-radius: 8px; background: transparent;
+  color: var(--muted); text-align: left; padding: 8px 10px; cursor: pointer;
+  font-size: 13px; white-space: nowrap;
 }
-.nav-item:hover { color: var(--text); background: rgba(255,255,255,0.025); }
-.nav-item.is-active { color: var(--text); border-color: var(--line); background: var(--panel); }
+.nav-item:hover { color: var(--text); background: var(--hover); }
+.nav-item.is-active { color: var(--text); border-color: var(--line); background: var(--panel-strong); }
+.nav-icon { color: var(--faint); width: 16px; text-align: center; font: 16px/1 var(--sans); }
+.nav-item.is-active .nav-icon { color: var(--mint); }
 .sidebar-recents { min-height: 0; overflow: auto; }
 .sidebar-recent {
   display: block; width: 100%; border: 0; background: transparent; color: var(--muted);
@@ -521,53 +547,55 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .sidebar-recent:hover { color: var(--text); background: rgba(255,255,255,0.025); }
 .sidebar-recent span { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; }
 .sidebar-recent small { display: block; margin-top: 4px; color: var(--faint); font: 9px/1 var(--mono); }
-.sidebar-note { margin-top: auto; display: flex; gap: 10px; align-items: flex-start; padding: 14px 10px; border-top: 1px solid var(--line); }
-.sidebar-note strong, .sidebar-note small { display: block; }
-.sidebar-note strong { font-size: 12px; }
-.sidebar-note small { margin-top: 3px; color: var(--muted); font-size: 10px; }
-.local-dot { width: 7px; height: 7px; margin-top: 5px; border-radius: 50%; background: var(--mint); box-shadow: 0 0 12px var(--mint); }
-.main { min-width: 0; padding: 22px clamp(20px, 3vw, 40px) 48px; }
+.sidebar-note { margin-top: auto; padding: 12px 6px 8px; border-top: 1px solid var(--line-soft); }
+.sidebar-note small { display: block; margin: 5px 0 0 14px; color: var(--faint); font-size: 10px; }
+.main { min-width: 0; padding: 26px clamp(20px, 3vw, 44px) 48px; }
 .topbar {
-  display: flex; justify-content: space-between; align-items: flex-end; gap: 26px;
-  margin-bottom: 18px; padding-bottom: 15px; border-bottom: 1px solid var(--line-soft);
+  display: flex; justify-content: space-between; align-items: center; gap: 20px;
+  margin-bottom: 23px; padding-bottom: 18px; border-bottom: 1px solid var(--line-soft);
 }
 h1, h2, h3, p { margin-top: 0; }
 h1 { margin-bottom: 5px; font-size: 27px; line-height: 1; letter-spacing: -0.04em; font-weight: 600; }
 h2 { margin-bottom: 0; font-size: 15px; letter-spacing: -0.02em; font-weight: 600; }
 h3 { margin-bottom: 5px; font-size: 14px; }
-.view-subtitle { margin-bottom: 0; color: var(--muted); font-size: 13px; }
+.view-subtitle { margin-bottom: 0; color: var(--muted); font-size: 13px; line-height: 1.55; }
 .live-block { display: flex; align-items: center; gap: 10px; }
-.live-block small { color: var(--muted); font: 10px/1 var(--mono); white-space: nowrap; }
-.project-filter { display: flex; align-items: center; gap: 7px; color: var(--faint); font: 9px/1 var(--mono); }
-.project-filter select {
-  max-width: 210px; height: 32px; border: 1px solid var(--line); background: var(--bg-raised);
-  color: var(--text); padding: 0 28px 0 9px; font: 10px/1 var(--mono);
+.time-filter { display: flex; align-items: center; gap: 8px; color: var(--faint); font-size: 12px; }
+.time-filter select {
+  height: 34px; border: 1px solid var(--line); border-radius: 7px; background: var(--bg-raised);
+  color: var(--text); padding: 0 11px 0 8px; font-size: 12px;
 }
+.shell[data-view="settings"] .live-block { display: none; }
 .live-pill {
-  display: inline-flex; align-items: center; gap: 7px; padding: 7px 10px;
-  border: 1px solid rgba(119,224,181,0.28); color: var(--mint); background: var(--mint-dim);
-  font: 10px/1 var(--mono); white-space: nowrap;
+  display: inline-flex; align-items: center; gap: 8px; color: #9fdfc3;
+  font-size: 11px; white-space: nowrap;
 }
-.live-pill span { width: 6px; height: 6px; border-radius: 50%; background: var(--mint); box-shadow: 0 0 10px var(--mint); }
+.live-pill span { width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
 .live-pill b { font-weight: 500; }
-.live-pill[data-state="connecting"] { color: var(--amber); border-color: rgba(240,184,107,0.3); background: rgba(240,184,107,0.08); }
-.live-pill[data-state="offline"] { color: var(--red); border-color: rgba(239,127,120,0.3); background: rgba(239,127,120,0.08); }
-.live-pill[data-state="offline"] span { background: var(--red); box-shadow: 0 0 10px var(--red); }
+.live-pill[data-state="connecting"] { color: var(--amber); }
+.live-pill[data-state="offline"] { color: var(--red); }
 .icon-button {
   display: grid; place-items: center; width: 34px; height: 34px;
-  border: 1px solid var(--line); background: var(--bg-raised); cursor: pointer;
+  border: 1px solid var(--line); border-radius: 7px; background: var(--bg-raised); cursor: pointer;
   color: var(--muted); font: 18px/1 var(--mono);
 }
 .icon-button:hover { color: var(--text); border-color: var(--muted); }
 .error-banner { margin-bottom: 18px; padding: 12px 14px; border: 1px solid rgba(239,127,120,0.4); color: #ffd2cf; background: rgba(239,127,120,0.09); font-size: 13px; }
 .view { display: none; animation: reveal 220ms ease-out; }
 .view.is-visible { display: block; }
+.setup-banner {
+  display: flex; align-items: center; justify-content: space-between; gap: 14px; margin-bottom: 16px; padding: 15px 17px;
+  border: 1px solid var(--line); border-radius: 10px; background: var(--mint-dim); font-size: 13px;
+}
+.setup-banner[hidden] { display: none; }
+.setup-banner p { margin: 6px 0 0; color: var(--muted); font-size: 12px; }
+.setup-banner button { flex-shrink: 0; }
 @keyframes reveal { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
 .metrics { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 12px; margin-bottom: 18px; }
 .metrics-compact { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 .metric-card {
   position: relative; min-height: 88px; padding: 13px 14px; overflow: hidden;
-  border: 1px solid var(--line); background: var(--panel);
+  border: 1px solid var(--line); border-radius: 10px; background: var(--panel);
 }
 .metric-label { display: block; color: var(--muted); font: 10px/1 var(--mono); letter-spacing: 0.1em; text-transform: uppercase; }
 .metric-value { display: block; margin-top: 12px; font: 600 25px/1 var(--mono); letter-spacing: -0.05em; }
@@ -582,13 +610,13 @@ h3 { margin-bottom: 5px; font-size: 14px; }
 }
 .overview-grid > .panel { align-self: start; height: max-content; }
 .gate-layout { grid-template-columns: minmax(0, 1fr); }
-.panel { border: 1px solid var(--line); background: var(--panel); box-shadow: var(--shadow); }
+.panel { border: 1px solid var(--line); border-radius: 11px; background: var(--panel); }
 .panel-heading { display: flex; justify-content: space-between; align-items: center; gap: 16px; padding: 13px 15px; border-bottom: 1px solid var(--line-soft); }
 .panel-heading-wrap { align-items: flex-end; }
-.text-button { border: 0; background: transparent; color: var(--mint); cursor: pointer; font: 11px/1 var(--mono); }
+.text-button { border: 0; background: transparent; color: var(--mint); cursor: pointer; font: 12px/1.4 var(--sans); }
 .text-button:hover { text-decoration: underline; text-underline-offset: 4px; }
 .workflow-stack { display: grid; gap: 14px; margin-bottom: 18px; }
-.workflow-panel { background: linear-gradient(115deg, rgba(142,183,255,0.055), transparent 65%), var(--panel); }
+.workflow-panel { background: linear-gradient(120deg, rgba(158,175,255,0.06), transparent 64%), var(--panel); }
 .flow-context { color: var(--muted); font-size: 11px; }
 .flow-steps {
   display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 24px;
@@ -602,7 +630,7 @@ h3 { margin-bottom: 5px; font-size: 14px; }
 }
 .flow-card {
   display: grid; align-content: start; gap: 6px; width: 100%; min-width: 0;
-  padding: 12px; border: 1px solid var(--line-soft); background: var(--bg-raised); text-align: left;
+  padding: 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg-raised); text-align: left;
 }
 button.flow-card { cursor: pointer; }
 button.flow-card:hover, .flow-card[data-state="current"] { border-color: rgba(142,183,255,0.55); background: var(--mint-dim); }
@@ -755,16 +783,17 @@ button.flow-card:hover, .flow-card[data-state="current"] { border-color: rgba(14
 .worker-log { margin-top: 9px; padding: 10px; border: 1px solid var(--line-soft); background: #080d10; }
 .action-bar { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 10px; }
 .primary-button, .secondary-button, .danger-button {
-  min-height: 34px; padding: 0 13px; border: 1px solid var(--line);
-  background: var(--bg-raised); color: var(--text); cursor: pointer; font-size: 11px;
+  min-height: 34px; padding: 0 13px; border: 1px solid var(--line); border-radius: 7px;
+  background: var(--bg-raised); color: var(--text); cursor: pointer; font-size: 12px; white-space: nowrap;
 }
-.primary-button { border-color: rgba(142,183,255,0.45); background: var(--mint-dim); color: var(--mint); }
+.primary-button { border-color: var(--mint); background: var(--mint); color: #171b31; font-weight: 650; }
+.primary-button:hover:not(:disabled) { background: #ccd5ff; }
 .secondary-button:hover { border-color: var(--muted); }
 .danger-button { border-color: rgba(239,127,120,0.45); color: var(--red); background: rgba(239,127,120,0.07); }
 .primary-button:disabled, .secondary-button:disabled, .danger-button:disabled { opacity: 0.45; cursor: wait; }
 .action-dialog {
   width: min(430px, calc(100vw - 32px)); padding: 0; color: var(--text);
-  border: 1px solid var(--line); background: #0c1216; box-shadow: var(--shadow);
+  border: 1px solid var(--line); border-radius: 12px; background: var(--panel); box-shadow: var(--shadow);
 }
 .action-dialog::backdrop { background: rgba(2,5,7,0.76); backdrop-filter: blur(4px); }
 .action-dialog-shell { padding: 22px; }
@@ -807,14 +836,12 @@ button.flow-card:hover, .flow-card[data-state="current"] { border-color: rgba(14
 @media (max-width: 760px) {
   .shell { grid-template-columns: 1fr; }
   .sidebar { position: static; height: auto; padding: 16px; gap: 16px; border-right: 0; border-bottom: 1px solid var(--line); }
-  .nav { grid-template-columns: repeat(4, minmax(0, 1fr)); }
-  .nav-item { text-align: center; padding: 9px 4px; font-size: 10px; }
+  .nav { grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 4px; }
+  .nav-item { flex-direction: column; gap: 6px; text-align: center; padding: 8px 3px; font-size: 11px; }
   .sidebar-section, .sidebar-recents, .sidebar-note { display: none; }
   .main { padding: 24px 14px 40px; }
-  .topbar { align-items: flex-start; flex-direction: column; }
-  .live-block { width: 100%; flex-wrap: wrap; }
-  .project-filter { width: 100%; }
-  .project-filter select { max-width: none; flex: 1; }
+  .topbar { align-items: flex-start; flex-wrap: wrap; }
+  .live-block { flex-wrap: wrap; }
   .metrics, .metrics-compact { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .panel-heading-wrap { align-items: stretch; flex-direction: column; }
   .task-tools { flex-direction: column; }
@@ -823,7 +850,8 @@ button.flow-card:hover, .flow-card[data-state="current"] { border-color: rgba(14
 }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: 0.01ms !important; scroll-behavior: auto !important; }
-}`;
+}
+${dashboardSettingsCss}`;
 
 export const dashboardJs = `const labels = ${JSON.stringify(dashboardLabels)};
 const taskStages = ${JSON.stringify(dashboardTaskStages)};
@@ -869,6 +897,7 @@ const viewCopy = {
   tasks: ['任务', '按流转阶段查看任务，打开详情处理下一步'],
   github: ['合并门禁', '查看提交的门禁记录、下一步和关联任务'],
   budgets: ['预算', '查看预算窗口、执行通道和账户资源策略'],
+  settings: ['设置', '管理项目、代理执行和 GitHub 集成'],
 };
 
 const $ = (selector) => document.querySelector(selector);
@@ -1040,6 +1069,7 @@ function openCreateTask() {
     return option;
   }));
   if (repositories.includes(state.project)) repository.value = state.project;
+  else if (repositories.includes(state.config?.defaultTaskRepository)) repository.value = state.config.defaultTaskRepository;
   $('#create-task-error').hidden = true;
   pendingCreation = null;
   $('#create-task-dialog').showModal();
@@ -1386,7 +1416,7 @@ async function refresh() {
 function populateProjectFilter() {
   const select = $('#project-filter');
   const projects = new Set([
-    ...(state.config?.repositories || []).map((repository) => repository.repository),
+    ...(state.config?.taskRepositories || []),
     ...state.tasks.map((task) => task.repository),
     ...(state.github.gates || []).map((gate) => gate.repository),
   ].filter(Boolean));
@@ -1492,6 +1522,7 @@ function selectView(view) {
   if (!Object.hasOwn(viewCopy, view)) return;
   if (state.view !== view) window.scrollTo(0, 0);
   state.view = view;
+  $('.shell').dataset.view = view;
   $$('.nav-item').forEach((button) => {
     const active = button.dataset.view === view;
     button.classList.toggle('is-active', active);
@@ -1502,6 +1533,10 @@ function selectView(view) {
   $('#view-title').textContent = viewCopy[view][0];
   $('#view-subtitle').textContent = viewCopy[view][1];
   history.replaceState(null, '', '#' + view);
+  if (view === 'settings') {
+    settingsSelect(settingsTab);
+    void loadSettings();
+  }
 }
 
 function renderAll() {
@@ -1513,6 +1548,21 @@ function renderAll() {
   renderTasks();
   renderGithub();
   renderBudgets();
+}
+
+function renderSetupBanner() {
+  const banner = $('#setup-banner');
+  const hasProject = Boolean(state.config?.taskRepositories?.length);
+  const hasLane = Boolean(state.config?.laneCount);
+  banner.hidden = hasProject && hasLane;
+  if (banner.hidden) return;
+  const action = $('#setup-action');
+  action.dataset.openSettings = hasProject ? 'execution' : 'projects';
+  action.textContent = hasProject ? '添加执行通道' : '配置项目';
+  $('#setup-title').textContent = hasProject ? '配置任务执行通道' : '选择要工作的项目';
+  $('#setup-description').textContent = hasProject
+    ? '添加代理、模型和额度窗口后，就能启动任务。'
+    : '设置默认项目路径，或添加要通过 GitHub 协作的仓库。';
 }
 
 function metricCard(label, value, detail, tone) {
@@ -1569,6 +1619,7 @@ function renderWorkflow(tasks) {
 
 function renderOverview() {
   if (!state.overview) return;
+  renderSetupBanner();
   const tasks = visibleTasks().slice().sort((left, right) => right.updatedAt - left.updatedAt);
   renderWorkflow(tasks);
 
@@ -2314,6 +2365,9 @@ async function openTask(taskId) {
   }
 }
 
+${dashboardSettingsJs}
+
+bindSettings();
 $$('.nav-item').forEach((button) => button.addEventListener('click', () => selectView(button.dataset.view)));
 $$('[data-open-guide]').forEach((button) => button.addEventListener('click', () => $('#guide-dialog').showModal()));
 $$('[data-create-task]').forEach((button) => button.addEventListener('click', openCreateTask));
@@ -2415,7 +2469,7 @@ $('#github-action-dialog').addEventListener('close', () => {
 $('#github-action-dialog').addEventListener('cancel', (event) => {
   if ($('#github-action-confirm').disabled) event.preventDefault();
 });
-window.addEventListener('beforeunload', () => state.eventSource?.close());
+window.addEventListener('pagehide', () => state.eventSource?.close());
 
 const initialView = location.hash.slice(1);
 if (!timeRangeMs(state.timeRange)) state.timeRange = '';

@@ -18,7 +18,8 @@ bun run src/cli.ts dashboard --config quotaflow.config.json
 - 对于已映射的 GitHub.com 仓库，协调者可从已完成的可写任务发布检查点。系统使用本机已登录的 GitHub CLI 用户推送和创建合并请求，GitHub App 提供草稿转审查、批准和合并操作。发布确认展示仓库、分支、检查点、目标分支和发布账号。修复任务在原提交仍匹配时快速前进到新检查点。
 - 任务详情根据任务状态和活跃尝试标记当前阶段，显示等待原因、下一步和可用操作，并保留执行记录、检查点、提示词、交接笔记和事件时间线。
 - 合并门禁默认展示每个合并请求的最近记录，支持查看历史阻断原因、计划动作和同一提交的复跑记录。已生成的审查或修复任务可与其关联提交的门禁互相跳转。
-- Budgets：预算使用、余额、活跃租约和 Lane 配置。
+- 预算页展示用量、余额、活跃租约和执行通道，并链接到账户预算设置。
+- 左侧「设置」提供项目仓库、执行通道、额度观测、账户预算和 GitHub 集成的表单。常规页显示配置文件、SQLite 数据库和独立工作树的位置。
 - 组合筛选：项目与时间范围作用于任务、事件和 GitHub 数据；Tasks 可再按 Lane 筛选，GitHub 可再按审查状态筛选，筛选偏好保存在本地浏览器。
 - 实时事件：`/api/events/stream` 通过 SSE 从 SQLite event cursor 增量推送任务和运行状态，断线后自动重连。
 - 受控任务操作：支持 `start`、`cancel` 和 `retry`，均要求明确确认；动作请求写入 `dashboard_action`，Worker 启动和退出写入独立生命周期事件。
@@ -26,7 +27,9 @@ bun run src/cli.ts dashboard --config quotaflow.config.json
 - 受控 GitHub 操作：配置 GitHub App、显式允许 Bot 批准并映射仓库后，可对 current-head 门禁执行 `approve` 或 `merge`。操作前重新拉取 PR，HEAD、分支或 fork 变化会中止；合并还会重新检查 CI、审查和 mergeable 状态。
 - 状态备份与恢复：`backup create` 可在服务运行时生成一致性 SQLite 快照，`backup inspect` 只读验证完整性、schema 和记录数，`backup restore --force` 在停机窗口内原子替换数据库并保留回滚副本。
 
-服务默认绑定 `127.0.0.1:8788`，不能通过 `--host` 绑定非回环地址。Dashboard 本身不执行模型。`start` 只为已到期且没有活跃 attempt 的 `queued` 或 `waiting_quota` 任务派生一次性 Worker 子进程。子进程通过 `worker once --task-id` 定向领取该任务，并重新检查 Lane、额度、预算和调度状态；条件不满足时停在 `waiting_quota`，不会绕过现有调度器。Dashboard 仅通过受控 GitHub 接口处理 Review 批准与 PR 合并，不开放配置修改。
+服务默认绑定 `127.0.0.1:8788`，通过 `--host` 选择回环地址。`start` 为已到期且没有活跃尝试的 `queued` 或 `waiting_quota` 任务派生一次性 Worker。Worker 通过 `worker once --task-id` 定向领取任务，按当前配置检查执行通道、额度和预算。
+
+设置保存使用 CLI 的配置校验，并原子替换配置文件。每次提交都核对读取时的修订，避免覆盖其他窗口或编辑器的更改。项目、通道、预算和门禁规则在后续操作中读取新配置。Webhook 的监听地址、端口、接收路径和凭据变量名在该服务启动时加载。数据库和工作树路径可在常规页查看，磁盘位置变化需要重启服务。
 
 macOS 当前通过 `com.quotaflow.dashboard` LaunchAgent 常驻，并由现有健康检查每分钟确认 `/api/health`。Dashboard 不经过 Cloudflare Named Tunnel，也不会暴露到公网。
 
@@ -40,7 +43,7 @@ macOS 当前通过 `com.quotaflow.dashboard` LaunchAgent 常驻，并由现有�
 
 ## 视觉方向
 
-界面参考 T3 Code 的桌面工作台密度：窄侧栏、最近任务上下文、紧凑状态层、低噪声边框和单一强调色。QuotaFlow 使用自己的信息架构、样式和数据视图，不复制 T3 Code 的界面、品牌素材或组件代码。
+界面参考 T3 Code 的桌面工作台密度，使用独立的项目侧栏、最近任务、工作流卡片与分类设置。当前项目和实时连接状态位于侧栏，页面内显示该流程可执行的操作。
 
 运行时不从 CDN 加载字体、脚本、样式或图片。动态任务、日志、PR 和 handoff 文本全部通过 `textContent` 写入页面，避免把仓库或 CI 内容解释为 HTML。
 
@@ -49,7 +52,7 @@ macOS 当前通过 `com.quotaflow.dashboard` LaunchAgent 常驻，并由现有�
 - 默认且仅允许回环监听。
 - 页面使用严格 CSP，禁止第三方脚本、样式、frame 和表单提交。
 - API 设置 `nosniff`、`DENY` frame 和 `no-referrer`。
-- 配置 API 不返回 GitHub App private key 路径、Webhook secret 或令牌。
+- 设置接口回传本地数据位置、可编辑字段和凭据配置状态。可填写新值替换私钥路径和服务地址，自定义启动命令随配置文件保留。
 - 读接口只接受 GET。写操作只接受带同源 Origin、HttpOnly 会话 Cookie 和 CSRF header 的 JSON POST。
 - Session TTL 为 8 小时，Cookie 为 `SameSite=Strict`，session 与 CSRF token 只保存在 Dashboard 进程内存。
 - 写操作要求 `confirmTaskId` 与目标任务完全一致，并用客户端 `requestId` 做持久幂等。
@@ -61,7 +64,7 @@ macOS 当前通过 `com.quotaflow.dashboard` LaunchAgent 常驻，并由现有�
 - Worker 日志只对同一任务、同一 `requestId` 的 `start` 审计事件开放。读取上限为最后 64 KiB，拒绝符号链接，并清理 ANSI、控制字符和常见令牌、密码、私钥格式。
 - Task/Event/PR 文本作为不可信内容展示。
 
-审批和合并使用独立于任务动作的权限、确认和持久幂等审计接口；设置修改仍不开放。
+审批和合并各有独立的权限、目标确认和持久幂等记录。
 
 ## 主要 API
 
@@ -78,6 +81,8 @@ macOS 当前通过 `com.quotaflow.dashboard` LaunchAgent 常驻，并由现有�
 - `GET /api/github`
 - `GET /api/budgets`
 - `GET /api/config`
+- `GET /api/settings`
+- `POST /api/settings`
 - `POST /api/tasks`
 - `POST /api/tasks/:id/actions`
 - `POST /api/tasks/:id/publication`

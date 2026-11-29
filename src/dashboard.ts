@@ -8,6 +8,7 @@ import { planGitHubActions, type GitHubGateRecord } from './github';
 import { taskIdForGitHubAction } from './github-materialize';
 import { checkpointChanges } from './worktree';
 import { DashboardPublishError, type DashboardPublisher } from './dashboard-publish';
+import { DashboardSettingsError, type DashboardSettings } from './dashboard-settings';
 import {
   dashboardRequestIdPattern,
   dashboardWorkerRuns,
@@ -19,14 +20,19 @@ import {
   type DashboardGitHubActionResult,
 } from './github-dashboard-actions';
 
-export interface DashboardServerOptions {
-  host?: string;
-  port?: number;
-  sessionTtlMs?: number;
+interface DashboardRuntimeOptions {
   workerStarter?: DashboardWorkerStarter;
   workerLogDirectory?: string;
   githubActionHandler?: DashboardGitHubActionHandler;
   publisher?: DashboardPublisher;
+}
+
+export interface DashboardServerOptions extends DashboardRuntimeOptions {
+  host?: string;
+  port?: number;
+  sessionTtlMs?: number;
+  settings?: DashboardSettings;
+  configure?: (config: QuotaFlowConfig) => DashboardRuntimeOptions;
 }
 
 export interface DashboardWorkerStart {
@@ -219,6 +225,7 @@ function sanitizedConfig(config: QuotaFlowConfig) {
     database: config.database,
     worktreeRoot: config.worktreeRoot,
     defaultRepo: config.defaultRepo ?? null,
+    defaultTaskRepository: config.defaultRepo ? repositoryForPath(config, config.defaultRepo) : null,
     taskRepositories: [...taskRepositories(config).keys()],
     githubWebhook: config.githubWebhook
       ? {
@@ -478,6 +485,7 @@ async function dashboardWriteBody(
   request: Request,
   url: URL,
   sessions: DashboardSessions,
+  maxLength = 4096,
 ): Promise<Record<string, unknown> | Response> {
   if (request.headers.get('origin') !== url.origin) return json({ error: 'origin_rejected' }, 403);
   const session = sessions.get(cookies(request).get(sessionCookie) ?? null);
@@ -488,13 +496,33 @@ async function dashboardWriteBody(
     return json({ error: 'content_type_required' }, 415);
   }
   const bodyText = await request.text();
-  if (bodyText.length > 4096) return json({ error: 'payload_too_large' }, 413);
+  if (bodyText.length > maxLength) return json({ error: 'payload_too_large' }, 413);
   try {
     const parsed = JSON.parse(bodyText) as unknown;
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error();
     return parsed as Record<string, unknown>;
   } catch {
     return json({ error: 'invalid_json' }, 400);
+  }
+}
+
+async function dashboardSettingsRoute(
+  store: TaskStore,
+  settings: DashboardSettings | undefined,
+  request: Request,
+  url: URL,
+  sessions: DashboardSessions,
+): Promise<Response> {
+  if (request.method !== 'GET' && request.method !== 'POST') return json({ error: 'method_not_allowed' }, 405);
+  if (!settings) return json({ error: 'settings_unavailable' }, 503);
+  try {
+    if (request.method === 'GET') return json(settings.view());
+    const body = await dashboardWriteBody(request, url, sessions, 131_072);
+    if (body instanceof Response) return body;
+    return json(store.db.transaction(() => settings.save(body)).immediate());
+  } catch (error) {
+    if (error instanceof DashboardSettingsError) return json({ error: error.code, detail: error.detail }, error.status);
+    return json({ error: request.method === 'GET' ? 'settings_read_failed' : 'settings_write_failed' }, 503);
   }
 }
 
@@ -768,11 +796,9 @@ function dashboardHandler(
   store: TaskStore,
   config: QuotaFlowConfig,
   sessions: DashboardSessions,
-  workerStarter: DashboardWorkerStarter | undefined,
-  workerLogDirectory: string | undefined,
-  githubActionHandler: DashboardGitHubActionHandler | undefined,
-  publisher: DashboardPublisher | undefined,
+  options: DashboardServerOptions,
 ) {
+  const { workerStarter, workerLogDirectory, githubActionHandler, publisher } = options;
   const writeActions = ['cancel', 'retry', ...(workerStarter ? ['start'] : [])];
   const githubActions = githubActionHandler ? ['approve', 'merge', 'ready'] : [];
   const githubRepositories = githubActionHandler
@@ -780,6 +806,7 @@ function dashboardHandler(
     : [];
   const route = async function route(request: Request): Promise<Response> {
     const url = new URL(request.url);
+    if (url.pathname === '/api/settings') return dashboardSettingsRoute(store, options.settings, request, url, sessions);
     const publication = /^\/api\/tasks\/([^/]+)\/publication$/.exec(url.pathname);
     if (publication) return dashboardPublication(store, publisher, request, url, sessions, publication[1]!);
     if (url.pathname === '/api/task-history') return dashboardTaskHistory(store, config, request, url, sessions);
@@ -940,19 +967,20 @@ export function startDashboardServer(
     throw new Error('Dashboard port must be an integer between 0 and 65535');
   }
   const sessions = new DashboardSessions(options.sessionTtlMs ?? 28_800_000, Date.now);
-  const handle = dashboardHandler(
-    store,
-    config,
-    sessions,
-    options.workerStarter,
-    options.workerLogDirectory,
-    options.githubActionHandler,
-    options.publisher,
-  );
+  const buildHandler = (current: QuotaFlowConfig) =>
+    dashboardHandler(store, current, sessions, { ...options, ...options.configure?.(current) });
+  let current = options.settings?.current() ?? config;
+  let handle = buildHandler(current);
   return Bun.serve({
     hostname: host,
     port,
+    maxRequestBodySize: 131_072,
     fetch(request, server) {
+      const next = options.settings?.current() ?? current;
+      if (next !== current) {
+        current = next;
+        handle = buildHandler(current);
+      }
       if (new URL(request.url).pathname.endsWith('/publication')) server.timeout(request, 120);
       return handle(request);
     },

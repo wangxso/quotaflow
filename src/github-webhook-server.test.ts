@@ -238,6 +238,38 @@ test('rotating the webhook secret rejects old signatures and accepts the replace
   }
 });
 
+test('signed webhook deliveries use the current workflow policy', async () => {
+  const db = openDatabase(':memory:');
+  const store = new TaskStore(db);
+  let requiredChecks = ['test'];
+  let reads = 0;
+  const handle = createGitHubWebhookHandler({
+    store,
+    secret,
+    path,
+    workflow: () => {
+      reads += 1;
+      return {
+        snapshotFetcher: async () => snapshot(),
+        gatePolicy: { requiredChecks, requiredApprovals: 0 },
+      };
+    },
+  });
+  try {
+    const invalid = await handle(request(payload(), { 'x-hub-signature-256': 'sha256=bad' }));
+    expect(invalid.status).toBe(401);
+    expect(reads).toBe(0);
+    const first = await handle(request(payload('opened')));
+    expect(await first.json()).toMatchObject({ gate: { status: 'ready_for_human_merge' } });
+    requiredChecks = ['security'];
+    const second = await handle(request(payload(), { 'x-github-delivery': 'policy-updated' }));
+    expect(await second.json()).toMatchObject({ gate: { status: 'blocked', reasons: [{ code: 'ci_missing' }] } });
+    expect(reads).toBe(2);
+  } finally {
+    db.close();
+  }
+});
+
 test('HTTP webhook handler asks GitHub to retry when action materialization fails', async () => {
   const db = openDatabase(':memory:');
   const store = new TaskStore(db);

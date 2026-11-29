@@ -15,6 +15,8 @@ QuotaFlow 是一个额度感知的 AI 软件研发调度工具。它按账户额
 - **GitHub 门禁**　`github snapshot` 通过 GitHub REST 自动读取 PR、当前 HEAD 检查和正式 Review，`github gate` 校验 Draft／mergeable 状态和人工合并要求，输出 Review–Fix／CI 分流计划，并可按稳定动作键物化受尝试次数和预算约束的 Agent 任务。Bot 批准默认不计入，可通过 `githubApproval.allowBotApprovals` 或 `--allow-bot-approvals` 显式启用。`github serve-webhook` 验签后自动写入 Gate，只对显式仓库映射和分支白名单建任务，并从失败 Actions job 提取经过脱敏的分类日志。`queued`／`in_progress` 或尚未出现的 Check 分别记录为 `ci_pending`／`ci_missing`，只生成等待动作，只有已完成且未成功的 Check 才物化 `ci_fix`。仅对同一 HEAD 的纯基础设施或取消失败执行默认每 HEAD 一次的原子限额复跑，代码/测试、权限、未知和 SHA 漂移保留人工或修复路径。 [Phase 2 说明](docs/PHASE-2.md)
 - **本地 Dashboard**　`dashboard` 在 `127.0.0.1:8788` 启动工作台，展示任务、事件、attempt、Worker Run、checkpoint、handoff、预算、仓库映射和 GitHub Gate/CI。项目与时间范围共享筛选上下文，Tasks 可组合 Lane，GitHub 可组合审查状态，SSE 从 SQLite event cursor 增量更新。受控 `start`／`cancel`／`retry` 使用同源校验、HttpOnly session、CSRF、精确确认、持久请求幂等和审计。GitHub App 写操作还要求仓库映射、允许 Bot 批准和输入完整 `owner/repo#pull@headSha`。合并前重新拉取 PR 并重算 CI、审查和 mergeable 门禁，执行后记录持久结果。Worker 日志只读取最后 64 KiB，并经过符号链接、ANSI、控制字符和敏感字段防护。界面采用 T3 Code 式高密度桌面层级，使用严格 CSP、无第三方资源和 `textContent` 渲染不可信文本。 [Phase 3 说明](docs/PHASE-3.md)
 
+- **图形化设置**　在工作台侧栏打开「设置」，可修改项目映射、执行通道、额度窗口、账户预算和 GitHub 集成。保存后，后续调度和门禁操作读取新配置。 [设置与生效规则](docs/PHASE-3.md)
+
 ## 快速开始
 
 `bun run build:standalone` 将当前平台的独立 CLI 和本地 Dashboard 打包到 `dist/standalone/`。`bun run smoke:standalone` 从归档验证 Worker、Git 检查点和 SQLite 备份恢复。运行解压后的 `quotaflow` 或 `quotaflow.exe` 无需另装 Bun。 [独立发行包指南](docs/deployment/standalone.md)

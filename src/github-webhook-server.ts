@@ -14,13 +14,17 @@ import type { TaskStore } from './store';
 
 export const maxGitHubWebhookBytes = 2_000_000;
 
-export interface GitHubWebhookHandlerOptions {
-  store: TaskStore;
-  secret: string;
-  path: string;
+export interface GitHubWebhookWorkflowOptions {
   snapshotFetcher?: (repository: string, pullNumber: number) => Promise<GitHubPullSnapshot>;
   gatePolicy?: GitHubGatePolicy;
   actionHandler?: (context: GitHubWebhookActionContext) => Promise<unknown> | unknown;
+}
+
+export interface GitHubWebhookHandlerOptions extends GitHubWebhookWorkflowOptions {
+  store: TaskStore;
+  secret: string;
+  path: string;
+  workflow?: () => GitHubWebhookWorkflowOptions;
 }
 
 export interface GitHubWebhookActionContext {
@@ -124,10 +128,11 @@ export function createGitHubWebhookHandler(options: GitHubWebhookHandlerOptions)
       headSha: event.headSha,
       payloadHash: event.payloadHash,
     };
-    if (options.snapshotFetcher) {
+    const workflow = options.workflow?.() ?? options;
+    if (workflow.snapshotFetcher) {
       let snapshot: GitHubPullSnapshot;
       try {
-        snapshot = await options.snapshotFetcher(event.repository, event.pullNumber);
+        snapshot = await workflow.snapshotFetcher(event.repository, event.pullNumber);
       } catch {
         return json({ error: 'snapshot_fetch_failed' }, 502);
       }
@@ -152,7 +157,7 @@ export function createGitHubWebhookHandler(options: GitHubWebhookHandlerOptions)
         const result = options.store.ingestGitHubGate({
           snapshot,
           policy: {
-            ...options.gatePolicy,
+            ...workflow.gatePolicy,
             expectedHeadSha: event.headSha,
             ...(event.baseSha ? { expectedBaseSha: event.baseSha } : {}),
           },
@@ -162,9 +167,9 @@ export function createGitHubWebhookHandler(options: GitHubWebhookHandlerOptions)
         });
         const plan = planGitHubActions(result.gate.evaluation);
         let taskMaterialization: unknown;
-        if (options.actionHandler) {
+        if (workflow.actionHandler) {
           try {
-            taskMaterialization = await options.actionHandler({
+            taskMaterialization = await workflow.actionHandler({
               deliveryId,
               event,
               snapshot,
