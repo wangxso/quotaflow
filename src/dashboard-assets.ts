@@ -1,5 +1,6 @@
 import { dashboardChatCss, dashboardChatHtml, dashboardChatJs } from './dashboard-chat-assets';
 import { dashboardLabels } from './dashboard-labels';
+import { dashboardPrTaskHtml, dashboardPrTaskJs } from './dashboard-pr-task-assets';
 import { dashboardSettingsCss, dashboardSettingsHtml, dashboardSettingsJs } from './dashboard-settings-assets';
 import { dashboardTaskStages } from './dashboard-workflow';
 import { dashboardHistoryClearedEvent } from './store';
@@ -94,6 +95,7 @@ export const dashboardHtml = `<!doctype html>
               <h2>任务队列</h2>
               <div class="task-tools">
                 <button class="primary-button" type="button" data-create-task aria-haspopup="dialog" hidden>创建任务</button>
+                <button class="secondary-button" type="button" data-create-pr-task aria-haspopup="dialog" hidden>从 PR 创建任务</button>
                 <button id="history-clear-button" class="text-button" type="button" hidden>清除历史记录</button>
               </div>
             </div>
@@ -161,6 +163,7 @@ export const dashboardHtml = `<!doctype html>
               </div>
               <div class="task-tools">
                 <button class="text-button" type="button" data-open-settings="github">集成设置</button>
+                <button class="primary-button" type="button" data-create-pr-task aria-haspopup="dialog" hidden>从 PR 创建任务</button>
                 <button class="text-button" type="button" data-open-guide aria-haspopup="dialog">操作指引</button>
                 <label class="select-field">
                   <span class="sr-only">门禁记录范围</span>
@@ -265,7 +268,7 @@ export const dashboardHtml = `<!doctype html>
           </li>
           <li>
             <h3>审查者只读复核，协调者确认批准</h3>
-            <p>在「合并门禁」打开关联的只读审查任务，启动后查看审查结论。确认改动、检查结果和审查意见后，如果还缺独立批准，点「机器人批准」，输入弹窗显示的完整目标 <code>所有者/仓库#编号@提交SHA</code>，再点「确认批准」。也可以请另一位有审查权限的人在 GitHub 批准同一提交。</p>
+            <p>在「合并门禁」打开关联任务，也可以点「从 PR 创建任务」并粘贴链接，核对提交后创建只读审查。启动后查看审查结论。确认改动、检查结果和审查意见后，如果还缺独立批准，点「机器人批准」，输入弹窗显示的完整目标 <code>所有者/仓库#编号@提交SHA</code>，再点「确认批准」。也可以请另一位有审查权限的人在 GitHub 批准同一提交。</p>
           </li>
           <li>
             <h3>确认合并并查看结果</h3>
@@ -297,6 +300,8 @@ export const dashboardHtml = `<!doctype html>
       </div>
     </form>
   </dialog>
+
+  ${dashboardPrTaskHtml}
 
   <dialog id="task-dialog" class="task-dialog" aria-labelledby="dialog-title">
     <div class="dialog-shell">
@@ -683,6 +688,10 @@ button.flow-card:hover, .flow-card[data-state="current"] { border-color: rgba(14
 }
 .create-task-fields textarea { resize: vertical; }
 .create-task-fields textarea:focus-visible { outline: 2px solid var(--mint); outline-offset: 3px; }
+.create-task-fields[hidden] { display: none; }
+.pr-task-preview { margin-bottom: 12px; overflow-wrap: anywhere; }
+.pr-task-preview strong { font-size: 13px; }
+.pr-task-preview p { margin: 4px 0 8px; }
 .history-scope { display: grid; gap: 6px; color: var(--muted); font-size: 12px; }
 .action-dialog-shell #history-preview { margin: 12px 0 8px; color: var(--text); }
 .github-action-target {
@@ -1403,12 +1412,14 @@ function selectView(view) {
 function renderAll() {
   $('#history-clear-button').hidden = !state.session?.historyClear;
   $$('[data-create-task]').forEach((button) => { button.hidden = !(state.session && state.config?.taskRepositories?.length); });
+  $$('[data-create-pr-task]').forEach((button) => { button.hidden = !(state.session && state.config?.repositories?.length); });
   populateProjectFilter();
   populateLaneFilter();
   renderOverview();
   renderTasks();
   renderGithub();
   renderBudgets();
+  renderSettingsQuotas();
 }
 
 function metricCard(label, value, detail, tone) {
@@ -1435,7 +1446,7 @@ function renderOverview() {
     .sort((left, right) => right.updatedAt - left.updatedAt);
   const recents = $('#sidebar-recents');
   recents.replaceChildren();
-  tasks.filter((task) => chatTaskRole(task) !== '协调智能体').slice(0, 7).forEach((task) => {
+  tasks.filter((task) => task.role !== 'coordinator').slice(0, 7).forEach((task) => {
     const button = element('button', 'sidebar-recent');
     button.type = 'button';
     button.append(element('span', null, task.title));
@@ -1608,6 +1619,13 @@ function renderGithub() {
       actions,
     );
     row.children[2].append(statusNode(gateStatus, labelFor(labels.gateStatus, gateStatus)));
+    if (latestRecord && state.session && state.config?.repositories?.some((project) => project.repository === gate.repository)) {
+      const create = element('button', 'text-button', '创建任务');
+      create.type = 'button';
+      create.setAttribute('aria-haspopup', 'dialog');
+      create.addEventListener('click', () => openPrTask(githubPullUrl(gate.repository, gate.pullNumber)));
+      actions.append(create);
+    }
     if (!closed && reasonCodes.includes('draft') && state.session?.githubActions?.includes('ready') && writesEnabled) {
       const ready = element('button', 'text-button', '标为可供审查');
       ready.type = 'button';
@@ -1718,10 +1736,14 @@ function detailBlock(title, content) {
 
 function relatedGate(events) {
   const source = (events || []).find((event) => event.kind === 'task_created')?.detail;
-  if (source?.source !== 'github_action_plan'
-    || typeof source.repository !== 'string' || !Number.isInteger(source.pullNumber) || source.pullNumber <= 0
+  if (!['github_action_plan', 'github_pr'].includes(source?.source)
+    || typeof source.repository !== 'string' || !/^[A-Za-z0-9_.-]+[/][A-Za-z0-9_.-]+$/.test(source.repository)
+    || !Number.isSafeInteger(source.pullNumber) || source.pullNumber <= 0
     || typeof source.headSha !== 'string' || !/^[0-9a-f]{40}$/i.test(source.headSha)) return null;
-  return { repository: source.repository.toLowerCase(), pullNumber: source.pullNumber, headSha: source.headSha.toLowerCase(), kind: source.kind };
+  return {
+    repository: source.repository.toLowerCase(), pullNumber: source.pullNumber, headSha: source.headSha.toLowerCase(),
+    kind: source.kind, manual: source.source === 'github_pr',
+  };
 }
 
 function nextTaskStep(detail, active, reachedLimit, origin) {
@@ -1837,6 +1859,14 @@ function taskFlow(detail) {
   header.append(title);
   const source = element('div', 'flow-origin', origin ? origin.repository + ' #' + origin.pullNumber : '本地任务');
   if (origin) {
+    const pull = element('a', 'text-button', '打开 GitHub PR ↗');
+    pull.href = githubPullUrl(origin.repository, origin.pullNumber);
+    pull.target = '_blank';
+    pull.rel = 'noopener noreferrer';
+    source.append(pull);
+  }
+  if (origin && (!origin.manual || state.github.gates?.some((gate) =>
+    gate.repository === origin.repository && gate.pullNumber === origin.pullNumber && gate.headSha === origin.headSha))) {
     const link = element('button', 'text-button', '查看关联门禁 →');
     link.type = 'button';
     link.addEventListener('click', () => showRelatedGate(origin));
@@ -1875,8 +1905,7 @@ let taskFlowLoad = 0;
 function taskOutput(detail) {
   const outcome = detail.events.findLast((event) => event.kind === 'attempt_finished');
   const output = outcome?.detail?.agentOutput;
-  const role = chatTaskRole(detail.task);
-  const title = role === '协调智能体' ? '规划结果' : detail.task.accessMode === 'read_only' ? '审查结论' : '执行结果';
+  const title = detail.task.role === 'coordinator' ? '规划结果' : detail.task.accessMode === 'read_only' ? '审查结论' : '执行结果';
   const block = detailBlock(title, element('pre', 'prompt-box', output));
   block.id = 'task-output';
   block.hidden = typeof output !== 'string' || !output;
@@ -1999,6 +2028,11 @@ async function openTask(taskId) {
     keyValue(facts, '优先级', detail.task.priority);
     keyValue(facts, '任务角色', chatTaskRole(detail.task));
     keyValue(facts, '访问模式', labelFor(labels.accessMode, detail.task.accessMode, '未知模式'));
+    if (detail.assignedLane && ['queued', 'waiting_quota'].includes(detail.task.status)) {
+      const { agent, model, id, hasCommand } = detail.assignedLane;
+      const name = hasCommand ? '自定义命令' : labelFor(labels.agent, agent, agent);
+      keyValue(facts, '指定通道', name + ' · ' + model + ' · ' + id);
+    }
     keyValue(facts, '工作树路径', detail.task.workspacePath);
     keyValue(facts, '检查点', detail.task.checkpoint || '—');
     keyValue(facts, '创建时间', formatDate(detail.task.createdAt));
@@ -2124,8 +2158,10 @@ async function openTask(taskId) {
 
 ${dashboardSettingsJs}
 ${dashboardChatJs}
+${dashboardPrTaskJs}
 
 bindSettings();
+bindPrTasks();
 bindDashboardChat();
 $$('.nav-item').forEach((button) => button.addEventListener('click', () => selectView(button.dataset.view)));
 $$('[data-open-guide]').forEach((button) => button.addEventListener('click', () => $('#guide-dialog').showModal()));

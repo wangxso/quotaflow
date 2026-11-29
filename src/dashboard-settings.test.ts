@@ -85,17 +85,25 @@ test('dashboard saves validated settings through the local session and hot-loads
     expect((await post(change)).status).toBe(409);
 
     const updatedLane = { ...initial.execution.items[0], slots: 3 };
+    const roles = { worker: 'fixture', coordinator: 'reader', reviewer: 'reader' };
+    const reader = {
+      id: 'reader', agent: 'opencode', provider: 'local', model: 'review-model', account: 'reader',
+      priority: 10, slots: 1, windows: [],
+    };
     const execution = {
       revision: project.revision,
       section: 'execution',
-      values: { allowedProviders: ['local'], allowMagpie: false, items: [updatedLane] },
+      values: { allowedProviders: ['local'], allowMagpie: false, roleLanes: roles, items: [updatedLane, reader] },
     };
     const invalidEndpoint = await post({
       ...execution, values: { ...execution.values, items: [{ ...updatedLane, endpoint: 'https://user:pass@provider.test/v1' }] },
     });
     expect(await invalidEndpoint.json()).toEqual({ error: 'settings_endpoint' });
+    expect((await post({ ...execution, values: { ...execution.values, roleLanes: { reviewer: 'fixture' } } })).status).toBe(400);
+    expect((await post({ ...execution, values: { ...execution.values, roleLanes: { coordinator: 'missing' } } })).status).toBe(400);
     const changedLane = await post(execution);
     expect(changedLane.status).toBe(200);
+    expect(settings.current().routing.roleLanes).toEqual(roles);
     expect((await read('/api/budgets')).lanes[0].slots).toBe(3);
     const onDisk = JSON.parse(readFileSync(file, 'utf8'));
     expect(onDisk.extra).toBe('top-level-option');
@@ -126,6 +134,61 @@ test('dashboard saves validated settings through the local session and hot-loads
     expect((await changedListener.json()).webhookRestartRequired).toBe(true);
   } finally {
     server.stop(true);
+    db.close();
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('settings enable live Magpie quota and restore the stored manual windows on disable', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'quotaflow-auto-quota-'));
+  const file = join(root, 'config.json');
+  const gateway = Bun.serve({
+    hostname: '127.0.0.1', port: 0,
+    fetch: () => Response.json({ data: [{
+      provider: 'opencode-go', user: 'fixture-private-account', readAt: new Date().toISOString(),
+      windows: [{ name: '5 hours', remaining: 25 }],
+    }] }),
+  });
+  const windows = [{ key: '5h', remaining: null, reserve: 2, observedAt: 0, resetAt: 0 }];
+  writeFileSync(file, JSON.stringify({
+    version: 1, database: 'state.sqlite', worktreeRoot: 'trees',
+    routing: { allowedProviders: ['magpie'], routedModelApproval: { allowed: true, approvedBy: 'test', approvedAt: 'test' } },
+    lanes: [{
+      id: 'magpie', agent: 'codex', provider: 'magpie', model: 'opencode-go/fixture', account: 'default',
+      priority: 8, slots: 1, baseUrl: new URL('/v1', gateway.url).href, windows,
+    }],
+  }));
+  const startup = loadConfig(file);
+  const db = openDatabase(':memory:');
+  const server = startDashboardServer(new TaskStore(db), startup, { port: 0, settings: createDashboardSettings(file, startup) });
+  const read = async (path: string) => (await fetch(new URL(path, server.url))).json();
+  try {
+    const session = await fetch(new URL('/api/session', server.url));
+    const { csrfToken } = await session.json();
+    const cookie = session.headers.get('set-cookie')!.split(';')[0]!;
+    const initial = await read('/api/settings');
+    const save = (revision: string, magpieQuota: unknown) => fetch(new URL('/api/settings', server.url), {
+      method: 'POST',
+      headers: { origin: server.url.origin, cookie, 'content-type': 'application/json', 'x-quotaflow-csrf': csrfToken },
+      body: JSON.stringify({
+        section: 'execution', revision,
+        values: { ...initial.execution, items: [{ ...initial.execution.items[0], magpieQuota }] },
+      }),
+    });
+    expect((await save(initial.revision, { provider: 'opencode-go', reservePercent: 101 })).status).toBe(400);
+    const enabled = await save(initial.revision, { provider: 'opencode-go', reservePercent: 3 });
+    expect(enabled.status).toBe(200);
+    const saved = await enabled.json();
+    expect(saved.execution.items[0].magpieQuota).toEqual({ provider: 'opencode-go', reservePercent: 3 });
+    const live = await read('/api/budgets');
+    expect(live.lanes[0].magpieQuota).toMatchObject({ reason: null, windows: [{ name: '5 hours', remainingPercent: 25, resetAt: null }] });
+    expect(JSON.stringify(live)).not.toContain('fixture-private-account');
+    expect((await save(saved.revision, null)).status).toBe(200);
+    expect((await read('/api/budgets')).lanes[0].magpieQuota).toBeUndefined();
+    expect(loadConfig(file).lanes[0]).toMatchObject({ windows });
+  } finally {
+    server.stop(true);
+    gateway.stop(true);
     db.close();
     rmSync(root, { recursive: true, force: true });
   }

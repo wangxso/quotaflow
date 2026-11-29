@@ -98,6 +98,8 @@ test('publication confirms the account and exact checkpoint and reuses a previou
     expect((await publisher.publish(repair, repairPreview, 'publish-repair')).pullNumber).toBe(42);
     expect(pushes[1]).toEqual({ branch: 'quotaflow/existing', head, previous: initial });
     expect(creates).toBe(1);
+    const manualRepair = complete('manual-repair', { source: 'github_pr', repository: 'owner/repo', pullNumber: 42, headSha: initial });
+    expect(await publisher.preview(manualRepair)).toMatchObject({ pullNumber: 42, branch: 'quotaflow/existing', head });
   } finally {
     db.close();
     rmSync(repoPath, { recursive: true, force: true });

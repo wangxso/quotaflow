@@ -18,6 +18,7 @@ import type {
   Reservation,
   Task,
   TaskAccessMode,
+  TaskRole,
   TaskStatus,
   UsageReport,
 } from './domain';
@@ -34,6 +35,7 @@ import {
   type GitHubGateResult,
 } from './github';
 import { usageActualModel } from './magpie-usage';
+import { magpieQuotaWaitReason, type MagpieQuotaObservations } from './magpie-quota';
 
 export const MAX_ATTEMPTS_PER_TASK = 3;
 
@@ -523,6 +525,15 @@ export class TaskStore {
     return task;
   }
 
+  roleForTask(task: Task): TaskRole {
+    if (task.accessMode === 'write') return 'worker';
+    if (/^qf-(chat|turn)-[0-9a-f]{32}$/.test(task.id) && this.db.query<{ present: number }, [string]>(`
+      SELECT 1 AS present FROM events WHERE task_id = ? AND kind = 'task_created'
+        AND json_extract(detail, '$.source') = 'workflow_chat' LIMIT 1
+    `).get(task.id)) return 'coordinator';
+    return 'reviewer';
+  }
+
   getAttempt(id: number): Attempt {
     const row = this.db.query<AttemptRow, [number]>('SELECT * FROM attempts WHERE id = ?').get(id);
     if (!row) throw new Error(`Unknown attempt ${id}`);
@@ -920,6 +931,7 @@ export class TaskStore {
     lanes: LaneConfig[],
     now = Date.now(),
     budgets: BudgetPolicy[] = [],
+    magpieQuotas?: MagpieQuotaObservations,
   ): Reservation | null {
     return this.db.transaction(() => {
       this.#expireBudgetLeases(now);
@@ -937,7 +949,7 @@ export class TaskStore {
         return null;
       }
 
-      const selection = this.#selectLane(task, lanes, now, budgets);
+      const selection = this.#selectLane(task, lanes, now, budgets, magpieQuotas);
       const { filters } = selection;
       if (selection.match) {
         const { lane, budget, budgetStatus } = selection.match;
@@ -990,13 +1002,15 @@ export class TaskStore {
     }).immediate();
   }
 
-  prepareWorkflowTask(taskId: string, lanes: LaneConfig[], now: number, budgets: BudgetPolicy[]): boolean {
+  prepareWorkflowTask(
+    taskId: string, lanes: LaneConfig[], now: number, budgets: BudgetPolicy[], magpieQuotas?: MagpieQuotaObservations,
+  ): boolean {
     return this.db.transaction(() => {
       const task = this.getTask(taskId);
       if ((task.status !== 'queued' && task.status !== 'waiting_quota') || (task.nextWakeAt ?? 0) > now) return false;
       if (this.activeAttempt(taskId)) return false;
       if (this.attempts(taskId).length >= MAX_ATTEMPTS_PER_TASK) return true;
-      const selection = this.#selectLane(task, lanes, now, budgets);
+      const selection = this.#selectLane(task, lanes, now, budgets, magpieQuotas);
       if (selection.match) return true;
       const previous = task.status === 'waiting_quota'
         ? this.db.query<{ detail: string }, [string]>(
@@ -1010,7 +1024,9 @@ export class TaskStore {
     }).immediate();
   }
 
-  #selectLane(task: Task, lanes: LaneConfig[], now: number, budgets: BudgetPolicy[]) {
+  #selectLane(
+    task: Task, lanes: LaneConfig[], now: number, budgets: BudgetPolicy[], magpieQuotas?: MagpieQuotaObservations,
+  ) {
     const filters: LaneFilter[] = [];
     const budgetByAccount = new Map(budgets.map((budget) => [budget.account, budget]));
     const retryTimes: number[] = [];
@@ -1041,8 +1057,11 @@ export class TaskStore {
         }
       }
 
-      if (!reason && lane.windows.length === 0) reason = 'UNKNOWN';
-      if (!reason) {
+      if (!reason && lane.magpieQuota) {
+        const reserve = task.critical ? 0 : lane.magpieQuota.reservePercent;
+        reason = magpieQuotaWaitReason(magpieQuotas?.get(lane.id), now, reserve) ?? '';
+      } else if (!reason) {
+        if (lane.windows.length === 0) reason = 'UNKNOWN';
         for (const window of lane.windows) {
           if (window.remaining === null || window.observedAt > now || !Number.isFinite(window.resetAt)) {
             reason = 'UNKNOWN';

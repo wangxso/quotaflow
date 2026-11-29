@@ -56,7 +56,13 @@ function commandEnvironment(): NodeJS.ProcessEnv {
   return { ...env, GIT_TERMINAL_PROMPT: '0', GH_PROMPT_DISABLED: '1' };
 }
 
-async function localGitHubToken(gh: string): Promise<string> {
+export function localGitHubCli(): string | null {
+  return Bun.which('gh') ?? (process.platform === 'darwin'
+    ? Bun.which('gh', { PATH: '/opt/homebrew/bin:/usr/local/bin' })
+    : null);
+}
+
+export async function localGitHubToken(gh: string): Promise<string | undefined> {
   try {
     const { stdout } = await run(gh, ['auth', 'token', '--hostname', 'github.com'], {
       env: commandEnvironment(), timeout: 10_000, maxBuffer: 4096, windowsHide: true,
@@ -65,7 +71,7 @@ async function localGitHubToken(gh: string): Promise<string> {
   } catch {
     // Treat missing authentication and an unavailable credential store alike.
   }
-  throw new DashboardPublishError('publisher_auth_required', 403);
+  return undefined;
 }
 
 async function pushCheckpoint({ project, branch, head, previous }: Push, gh?: string): Promise<void> {
@@ -150,7 +156,7 @@ export function createDashboardPublisher({
     }
     const actor = await api<{ type?: string; login?: string }>('/user');
     if (actor?.type !== 'User' || !actor.login) throw new DashboardPublishError('publisher_auth_required', 403);
-    const related = source?.source === 'github_action_plan' && typeof source.pullNumber === 'number'
+    const related = (source?.source === 'github_action_plan' || source?.source === 'github_pr') && typeof source.pullNumber === 'number'
       ? source.pullNumber
       : null;
     let branch: string | undefined;
@@ -255,11 +261,16 @@ export function createDashboardPublisher({
 }
 
 export function localDashboardPublisher(store: TaskStore, config: QuotaFlowConfig): DashboardPublisher | undefined {
-  const gh = Bun.which('gh') ?? (process.platform === 'darwin'
-    ? Bun.which('gh', { PATH: '/opt/homebrew/bin:/usr/local/bin' })
-    : null);
+  const gh = localGitHubCli();
   if (!gh || !config.githubProjects?.length || (config.githubApp?.apiUrl && new URL(config.githubApp.apiUrl).origin !== apiRoot)) {
     return undefined;
   }
-  return createDashboardPublisher({ store, config, token: () => localGitHubToken(gh), push: (input) => pushCheckpoint(input, gh) });
+  return createDashboardPublisher({
+    store, config, push: (input) => pushCheckpoint(input, gh),
+    token: async () => {
+      const token = await localGitHubToken(gh);
+      if (!token) throw new DashboardPublishError('publisher_auth_required', 403);
+      return token;
+    },
+  });
 }

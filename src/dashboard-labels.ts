@@ -1,5 +1,5 @@
 import type { DashboardWorkerRun } from './dashboard-worker-logs';
-import type { AgentKind, AttemptStage, GitHubCiRerunState, Provider, TaskAccessMode, TaskStatus } from './domain';
+import type { AgentKind, AttemptStage, GitHubCiRerunState, Provider, TaskAccessMode, TaskRole, TaskStatus } from './domain';
 import type { GitHubGateResult } from './github';
 import type { HandoffNote } from './handoff';
 
@@ -21,9 +21,10 @@ export const dashboardLabels = {
     read_only: '只读',
   } satisfies Record<TaskAccessMode, string>,
   taskRole: {
-    write: '执行者',
-    read_only: '审查者',
-  } satisfies Record<TaskAccessMode, string>,
+    coordinator: '协调智能体',
+    worker: '执行者',
+    reviewer: '审查者',
+  } satisfies Record<TaskRole, string>,
   attemptStage: {
     running: '运行中',
     checkpoint: '保存检查点',
@@ -67,6 +68,10 @@ export const dashboardLabels = {
     UNKNOWN: '缺少额度观测',
     stale: '额度观测已过期',
     quota: '额度不足',
+    magpie_unavailable: '暂时无法读取 Magpie 额度',
+    magpie_account_missing: '找不到配置的 Magpie 额度账户',
+    magpie_account_ambiguous: '找到多个 Magpie 额度账户，请指定一个',
+    magpie_no_windows: 'Magpie 账户没有可用的额度窗口',
   },
   taskBlock: {
     attempt_limit: '已达执行次数上限',
@@ -154,6 +159,13 @@ export const dashboardLabels = {
     invalid_request_id: '请求编号无效',
     invalid_repository: '仓库名称无效',
     invalid_pull_number: '合并请求编号无效',
+    invalid_pull_url: '请输入 GitHub 合并请求的完整链接。',
+    invalid_pr_task_instructions: '代码修改任务需要填写要求。任务要求最多 2800 字。',
+    github_pull_not_found: '找不到该合并请求，请核对链接和 GitHub 访问权限。',
+    github_pull_changed: '合并请求的源提交或目标提交已变化，请重新读取后再创建。',
+    github_pull_commits_unavailable: '无法从项目远端读取 PR 的提交，请核对项目路径、远端和 Git 访问权限。',
+    github_pr_task_workspace_exists: '这个任务的工作树路径已被占用。',
+    github_pr_task_failed: '暂时无法创建 PR 任务，请重试。',
     invalid_head_sha: '提交编号无效',
     invalid_actor: '操作者身份无效',
     invalid_worker_log_path: '执行日志路径无效',

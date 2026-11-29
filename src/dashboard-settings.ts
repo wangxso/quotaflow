@@ -83,8 +83,9 @@ function describe(document: ConfigDocument, path: string, startup: QuotaFlowConf
     execution: {
       allowedProviders: config.routing.allowedProviders,
       allowMagpie: config.routing.routedModelApproval?.allowed ?? false,
-      items: config.lanes.map(({ id, agent, model, provider, account, priority, slots, executable, timeoutMs, windows, baseUrl, command }) => ({
-        id, agent, model, provider, account, priority, slots, executable, timeoutMs, windows,
+      roleLanes: config.routing.roleLanes ?? {},
+      items: config.lanes.map(({ id, agent, model, provider, account, priority, slots, executable, timeoutMs, windows, magpieQuota, baseUrl, command }) => ({
+        id, agent, model, provider, account, priority, slots, executable, timeoutMs, windows, magpieQuota,
         hasEndpoint: Boolean(baseUrl),
         hasCommand: Boolean(command),
       })),
@@ -117,6 +118,7 @@ function editExecution(raw: SettingsObject, values: SettingsObject) {
   raw.routing = {
     ...routing,
     allowedProviders: values.allowedProviders,
+    ...(Object.hasOwn(values, 'roleLanes') ? { roleLanes: values.roleLanes } : {}),
     ...(values.allowMagpie !== (oldApproval?.allowed ?? false) ? {
       routedModelApproval: {
         allowed: values.allowMagpie,
@@ -127,6 +129,8 @@ function editExecution(raw: SettingsObject, values: SettingsObject) {
   };
   raw.lanes = rows(raw.lanes, values.items, 'id', laneFields, (lane, input, old) => {
     lane.windows = rows(old.windows, input.windows, 'key', windowFields);
+    if (input.magpieQuota === null) delete lane.magpieQuota;
+    else if (Object.hasOwn(input, 'magpieQuota')) lane.magpieQuota = input.magpieQuota;
     if (input.resetEndpoint === true) delete lane.baseUrl;
     if (typeof input.endpoint === 'string' && input.endpoint.trim()) {
       let url: URL;
@@ -193,6 +197,11 @@ function configError(error: unknown): DashboardSettingsError {
     [/githubProjects.*maxCiRerunsPerHead/, '同一提交的自动复跑次数范围为 0 至 5。'],
     [/lanes.*slots/, '执行通道的并发数需要填写正整数。'],
     [/lanes.*timeoutMs/, '执行超时至少为 1 秒。'],
+    [/routing\.roleLanes.*read-only-capable/, '协调者和审查者需要选择支持只读的执行通道。'],
+    [/routing\.roleLanes/, '请为角色选择已有执行通道，或使用自动选择。'],
+    [/magpieQuota.*baseUrl/, '启用 Magpie 自动额度需要有效的服务地址。'],
+    [/magpieQuota.*reservePercent/, '保留额度百分比需要在 0 到 100 之间。'],
+    [/magpieQuota/, '请核对 Magpie 通道及其上游服务和账户。'],
     [/lanes.*windows/, '请核对额度窗口的剩余量、保留量和时间。'],
     [/budgets/, '请核对预算的账户、单位、金额和窗口时长。'],
   ];

@@ -59,6 +59,7 @@ export const dashboardSettingsCss = `
   padding: 0; border: 0; min-inline-size: 0; margin: 0;
 }
 .settings-grid[hidden] { display: none; }
+.settings-role-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .settings-field { display: grid; gap: 7px; align-content: start; min-width: 0; font-size: 12px; }
 .settings-field:has(textarea), .settings-field.is-wide { grid-column: 1 / -1; }
 .settings-label { color: var(--text); font-weight: 550; }
@@ -73,6 +74,13 @@ export const dashboardSettingsCss = `
 .settings-field input[type=checkbox] { accent-color: var(--mint); width: 15px; height: 15px; margin: 0; }
 .settings-toggle { display: flex; align-items: center; gap: 8px; min-height: 32px; }
 .settings-card .settings-grid:not([hidden]) + .settings-stack { margin-top: 16px; }
+.settings-quota { margin-top: 18px; }
+.settings-quota-manual { border: 0; padding: 0; margin: 0; min-inline-size: 0; }
+.settings-quota-manual[hidden], .settings-quota-live[hidden] { display: none; }
+.settings-quota-live { padding: 12px; border: 1px solid var(--line); border-radius: 8px; color: var(--muted); font-size: 12px; }
+.settings-quota-live[data-waiting] { color: var(--amber); }
+.settings-quota-row { display: flex; justify-content: space-between; gap: 8px 16px; flex-wrap: wrap; color: var(--muted); }
+.settings-quota-row strong { color: var(--text); }
 .settings-checks { display: flex; gap: 16px; flex-wrap: wrap; }
 .settings-list:empty { display: none; }
 .settings-list .settings-card { padding: 16px; }
@@ -105,6 +113,9 @@ export const dashboardSettingsCss = `
   .settings-layout { grid-template-columns: minmax(0, 1fr); gap: 16px; }
   .settings-nav { display: flex; overflow: auto; position: static; padding: 3px; }
 }
+@media (max-width: 750px) {
+  .settings-role-grid { grid-template-columns: minmax(0, 1fr); }
+}
 @media (max-width: 560px) {
   .settings-heading { margin-bottom: 12px; }
   .settings-nav { flex-wrap: wrap; overflow: visible; gap: 3px; }
@@ -119,7 +130,7 @@ export const dashboardSettingsJs = String.raw`
 const settingsTabs = {
   general: ['常规', '配置文件与本地数据位置'],
   projects: ['项目仓库', '设置默认项目、仓库映射和允许发布的分支。'],
-  execution: ['执行与额度', '设置模型、执行通道、并发和额度观测窗口。'],
+  execution: ['执行与额度', '分配角色使用的执行代理与模型，设置通道额度和并发。'],
   budgets: ['账户预算', '设置每个账户的滚动预算、保留量和每次执行预留。'],
   github: ['GitHub 集成', '配置机器人批准、必需检查和仓库事件接收。'],
 };
@@ -172,6 +183,7 @@ async function loadSettings(reload = false) {
   try {
     settingsSnapshot = await api('/api/settings');
     $('#settings-panels').replaceChildren(...Object.keys(settingsTabs).map(settingsPanel));
+    renderSettingsQuotas();
     settingsSelect(settingsTab);
     settingsFeedback(settingsSnapshot.runtimeRestartRequired ? '数据位置已经变化，需重启服务后生效。' : null);
   } catch (error) {
@@ -315,7 +327,42 @@ const settingsProviderChoices = [
   ['native', '原生服务'], ['local', '本地运行'], ['magpie', 'Magpie 网关'],
 ];
 
+function renderSettingsQuotas() {
+  const windowNames = { '5 hours': '5 小时', '7 days': '7 天', Weekly: '每周', Month: '月度' };
+  const percent = new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 2 });
+  $$('[data-magpie-quota]').forEach((output) => {
+    const id = output.dataset.magpieQuota;
+    const quota = state.budgets.lanes.find((lane) => lane.id === id)?.magpieQuota;
+    output.toggleAttribute('data-waiting', Boolean(quota?.reason));
+    if (!quota) {
+      output.textContent = id ? '正在等待读取 Magpie 额度。' : '保存设置后自动同步。';
+      return;
+    }
+    const status = quota.reason ? labelFor(labels.laneWait, quota.reason, '等待额度') : 'Magpie 额度已同步';
+    output.replaceChildren(element('span', null, status + (quota.observedAt ? ' · 观测于 ' + formatDate(quota.observedAt) : '')));
+    for (const window of quota.windows) {
+      const row = element('div', 'settings-quota-row');
+      const name = labelFor(windowNames, window.name, window.name);
+      const remaining = window.unlimited ? '不限额' : '剩余 ' + percent.format(window.remainingPercent) + '%';
+      row.append(element('strong', null, name + ' · ' + remaining),
+        element('span', null, window.resetAt ? '重置于 ' + formatDate(window.resetAt) : '暂无重置时间'));
+      output.append(row);
+    }
+  });
+}
+
 function settingsExecution(data, updated) {
+  const automaticChoice = ['', '自动选择（按通道优先级）'];
+  const roleFields = [
+    ['coordinator', '协调者', '负责首页对话和制定计划。'],
+    ['worker', '工作者', '执行代码修改和测试。'],
+    ['reviewer', '审查者', '执行只读审查，包括从 PR 创建的审查。'],
+  ].map(([key, label, hint]) => settingsField(key, label, {}, { type: 'select', choices: [automaticChoice], hint }));
+  const commandLanes = new Set(data.items.filter((lane) => lane.hasCommand).map((lane) => lane.id));
+  const roleGrid = element('fieldset', 'settings-grid settings-role-grid');
+  roleGrid.append(...roleFields.map((field) => field.node));
+  const roleCard = settingsCard('角色的执行代理与模型', roleGrid);
+  roleGrid.before(element('p', null, '选项来自下方的执行通道。需要其他代理或模型时，可添加通道。'));
   const providers = element('div', 'settings-checks');
   const choices = settingsProviderChoices.map(([key, label]) =>
     settingsField(key, label, { [key]: data.allowedProviders.includes(key) }, { type: 'checkbox' }));
@@ -351,24 +398,84 @@ function settingsExecution(data, updated) {
       node.append(fields.node);
       return { node, title: window.key || '额度窗口', read: fields.read };
     }, '添加额度窗口', updated);
+    const source = settingsField('quotaSource', '额度来源', { quotaSource: value.magpieQuota ? 'magpie' : 'manual' }, {
+      type: 'select', choices: [['manual', '手动观测'], ['magpie', 'Magpie 自动同步']],
+    });
+    const modelProvider = value.model?.includes('/') ? value.model.split('/')[0] : '';
+    const automatic = settingsFields({ provider: modelProvider, reservePercent: 0, ...value.magpieQuota }, [
+      ['provider', 'Magpie 上游服务', { required: true, placeholder: '例如 opencode-go' }],
+      ['user', 'Magpie 账户标识', { placeholder: '唯一账户可留空', hint: '同一上游有多个账户时，填写对应的账户标识。' }],
+      ['reservePercent', '保留额度（%）', { type: 'number', min: 0, max: 100, step: 'any', required: true }],
+    ]);
+    const manual = element('fieldset', 'settings-stack settings-quota-manual');
+    manual.append(windows.node);
+    const live = element('div', 'settings-stack settings-quota-live');
+    live.dataset.magpieQuota = value.magpieQuota ? value.id : '';
+    const quota = element('div', 'settings-stack settings-quota');
+    quota.append(source.node, automatic.node, live, manual);
     const node = element('section', 'settings-card');
     if (value.hasCommand) node.append(element('p', null, '已配置自定义启动命令。'));
-    node.append(fields.node, windows.node);
+    node.append(fields.node, quota);
+    function syncQuotaMode() {
+      source.input.disabled = fields.read().provider !== 'magpie';
+      if (source.input.disabled) source.input.value = 'manual';
+      const syncing = source.value() === 'magpie';
+      automatic.node.hidden = automatic.node.disabled = !syncing;
+      live.hidden = !syncing;
+      manual.hidden = manual.disabled = syncing;
+    }
+    syncQuotaMode();
+    fields.node.addEventListener('change', syncQuotaMode);
+    source.input.addEventListener('change', syncQuotaMode);
     return {
       node, title: value.id || '新执行通道',
       read() {
         const lane = fields.read();
-        return { ...lane, executable: lane.executable || undefined, windows: windows.read() };
+        const syncing = source.value() === 'magpie';
+        const { provider, user, reservePercent } = automatic.read();
+        return {
+          ...lane,
+          executable: lane.executable || undefined,
+          windows: syncing ? (value.windows || []) : windows.read(),
+          magpieQuota: syncing ? { provider, reservePercent, ...(user ? { user } : {}) } : null,
+        };
       },
     };
-  }, '添加执行通道', updated);
+  }, '添加执行通道', () => {
+    syncRoleChoices();
+    updated();
+  });
+  function syncRoleChoices(initial = {}) {
+    const available = lanes.read().filter((lane) => lane.id && lane.model);
+    for (const field of roleFields) {
+      const selected = initial[field.key] ?? field.value();
+      const eligible = available.filter((lane) => field.key === 'worker' || !commandLanes.has(lane.id));
+      const options = [automaticChoice, ...eligible.map((lane) => {
+        const agent = commandLanes.has(lane.id) ? '自定义命令' : labelFor(labels.agent, lane.agent, lane.agent);
+        return [lane.id, agent + ' · ' + lane.model + ' · ' + lane.id];
+      })];
+      const unavailable = Boolean(selected) && !eligible.some((lane) => lane.id === selected);
+      if (unavailable) options.push([selected, '通道不可选 · ' + selected]);
+      field.input.replaceChildren(...options.map(([value, title]) => {
+        const option = element('option', null, title);
+        option.value = value;
+        return option;
+      }));
+      field.input.value = selected;
+      field.input.setCustomValidity(unavailable ? '请选择有效的执行通道。' : '');
+    }
+  }
+  syncRoleChoices(data.roleLanes);
+  lanes.node.addEventListener('input', () => syncRoleChoices());
+  roleGrid.addEventListener('change', () => syncRoleChoices());
   const node = element('div', 'settings-stack');
-  node.append(settingsCard('允许的服务来源', routing), lanes.node);
+  node.append(roleCard, settingsCard('允许的服务来源', routing), lanes.node);
   return {
     node,
     read: () => ({
       allowedProviders: choices.filter((choice) => choice.value()).map((choice) => choice.key),
       allowMagpie: routed.value(),
+      roleLanes: Object.fromEntries(roleFields.map((field) => [field.key, field.value()]).filter(([, value]) => value)),
       items: lanes.read(),
     }),
   };

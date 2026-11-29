@@ -4,12 +4,16 @@ import { TASK_STATUSES, type QuotaFlowConfig, type Task } from './domain';
 import { dashboardHistoryClearedEvent, MAX_ATTEMPTS_PER_TASK, type TaskStore } from './store';
 import { dashboardCss, dashboardHtml, dashboardJs } from './dashboard-assets';
 import { dashboardTaskPhase } from './dashboard-workflow';
+import { lanesForRole, laneSupportsReadOnly } from './task-routing';
 import { planGitHubActions, type GitHubGateRecord } from './github';
 import { taskIdForGitHubAction } from './github-materialize';
 import { checkpointChanges } from './worktree';
 import { recoverInterruptedAttempts } from './recovery';
 import { DashboardPublishError, type DashboardPublisher } from './dashboard-publish';
+import { createDashboardPrTasks, DashboardPrTaskError, type ReadGitHubPull } from './dashboard-pr-tasks';
 import { DashboardSettingsError, type DashboardSettings } from './dashboard-settings';
+import { fetchGitHubPullDetails } from './github-api';
+import { createMagpieQuotaReader, magpieQuotaWaitReason, type ReadMagpieQuotas } from './magpie-quota';
 import {
   confirmWorkflow, listWorkflows, runnableWorkflowTasks, sendWorkflowMessage,
   workflowDetail, workflowStartRequest, WorkflowChatError,
@@ -30,6 +34,7 @@ interface DashboardRuntimeOptions {
   workerLogDirectory?: string;
   githubActionHandler?: DashboardGitHubActionHandler;
   publisher?: DashboardPublisher;
+  readPullRequest?: ReadGitHubPull;
 }
 
 export interface DashboardServerOptions extends DashboardRuntimeOptions {
@@ -38,6 +43,7 @@ export interface DashboardServerOptions extends DashboardRuntimeOptions {
   sessionTtlMs?: number;
   settings?: DashboardSettings;
   workflowSignal?: AbortSignal;
+  readMagpieQuotas?: ReadMagpieQuotas;
   configure?: (config: QuotaFlowConfig) => DashboardRuntimeOptions;
 }
 
@@ -194,6 +200,7 @@ function taskSummary(store: TaskStore, task: Task, config: QuotaFlowConfig) {
     priority: task.priority,
     critical: task.critical,
     accessMode: task.accessMode,
+    role: store.roleForTask(task),
     laneIds: [...new Set(attempts.map((attempt) => attempt.laneId))],
     checkpoint: task.checkpoint,
     nextWakeAt: task.nextWakeAt,
@@ -605,6 +612,27 @@ async function dashboardCreateTask(
   return json({ task: taskSummary(store, result.task, config), replayed: !result.created }, result.created ? 201 : 200);
 }
 
+async function dashboardPrTaskRoute(
+  store: TaskStore,
+  config: QuotaFlowConfig,
+  request: Request,
+  url: URL,
+  sessions: DashboardSessions,
+  prTasks: ReturnType<typeof createDashboardPrTasks>,
+): Promise<Response> {
+  if (request.method !== 'POST') return json({ error: 'method_not_allowed' }, 405);
+  const body = await dashboardWriteBody(request, url, sessions, 8192);
+  if (body instanceof Response) return body;
+  try {
+    if (url.pathname.endsWith('/preview')) return json(await prTasks.preview(body.url));
+    const result = await prTasks.create(body);
+    return json({ task: taskSummary(store, result.task, config), replayed: !result.created }, result.created ? 201 : 200);
+  } catch (error) {
+    if (error instanceof DashboardPrTaskError) return json({ error: error.code }, error.status);
+    return json({ error: 'github_pr_task_failed' }, 500);
+  }
+}
+
 async function launchDashboardWorker(
   store: TaskStore,
   taskId: string,
@@ -705,15 +733,25 @@ async function dashboardWorkflows(
   request: Request,
   url: URL,
   sessions: DashboardSessions,
-  enabled: boolean,
+  canLaunch: boolean,
   start: () => void,
+  readQuotas: ReadMagpieQuotas,
 ): Promise<Response> {
+  const lanes = lanesForRole(config, 'coordinator').filter(laneSupportsReadOnly);
+  const enabled = canLaunch && lanes.length > 0;
   try {
     if (request.method === 'GET') {
       if (url.pathname === '/api/workflows') {
+        const quotas = await readQuotas(lanes);
         const now = Date.now();
-        const hasQuotaObservation = config.lanes.some((lane) => !lane.command?.length && lane.windows.length
-          && lane.windows.every((window) => window.remaining !== null && window.observedAt <= now && window.resetAt > now));
+        const hasQuotaObservation = lanes.some((lane) => {
+          if (lane.magpieQuota) {
+            const reason = magpieQuotaWaitReason(quotas.get(lane.id), now, 0);
+            return reason === null || reason === 'quota';
+          }
+          return lane.windows.length > 0 && lane.windows.every((window) =>
+            window.remaining !== null && window.observedAt <= now && window.resetAt > now);
+        });
         return json({ items: listWorkflows(store), enabled, hasQuotaObservation });
       }
       return json(workflowDetail(store, url.pathname.slice('/api/workflows/'.length)));
@@ -855,8 +893,10 @@ function dashboardHandler(
   sessions: DashboardSessions,
   options: DashboardServerOptions,
   startWorkflows: () => void,
+  readQuotas: ReadMagpieQuotas,
 ) {
   const { workerStarter, workerLogDirectory, githubActionHandler, publisher } = options;
+  const prTasks = createDashboardPrTasks(store, config, options.readPullRequest ?? fetchGitHubPullDetails);
   const writeActions = ['cancel', 'retry', ...(workerStarter ? ['start'] : [])];
   const githubActions = githubActionHandler ? ['approve', 'merge', 'ready'] : [];
   const githubRepositories = githubActionHandler
@@ -866,10 +906,12 @@ function dashboardHandler(
     const url = new URL(request.url);
     if (url.pathname === '/api/workflows' || url.pathname.startsWith('/api/workflows/')) {
       return dashboardWorkflows(store, config, request, url, sessions,
-        Boolean(workerStarter && options.workflowSignal && !options.workflowSignal.aborted
-          && config.lanes.some((lane) => !lane.command?.length)), startWorkflows);
+        Boolean(workerStarter && options.workflowSignal && !options.workflowSignal.aborted), startWorkflows, readQuotas);
     }
     if (url.pathname === '/api/settings') return dashboardSettingsRoute(store, options.settings, request, url, sessions);
+    if (url.pathname === '/api/github/pr-tasks' || url.pathname === '/api/github/pr-tasks/preview') {
+      return dashboardPrTaskRoute(store, config, request, url, sessions, prTasks);
+    }
     const publication = /^\/api\/tasks\/([^/]+)\/publication$/.exec(url.pathname);
     if (publication) return dashboardPublication(store, publisher, request, url, sessions, publication[1]!);
     if (url.pathname === '/api/task-history') return dashboardTaskHistory(store, config, request, url, sessions);
@@ -967,9 +1009,12 @@ function dashboardHandler(
       }
       const events = store.events(task.id);
       const attempts = store.attempts(task.id);
+      const role = store.roleForTask(task);
+      const assigned = config.lanes.find((lane) => lane.id === config.routing.roleLanes?.[role]);
       return json({
         generatedAt: Date.now(),
-        task,
+        task: { ...task, role },
+        assignedLane: assigned ? { id: assigned.id, agent: assigned.agent, model: assigned.model, hasCommand: Boolean(assigned.command?.length) } : null,
         canPublish: Boolean(
           publisher && task.status === 'completed' && task.accessMode === 'write' && task.checkpoint
           && config.githubProjects?.some((project) => project.repoPath === task.repoPath),
@@ -986,19 +1031,29 @@ function dashboardHandler(
     }
     if (url.pathname === '/api/github') return json(githubData(store, url, repositoryFilter(url)));
     if (url.pathname === '/api/budgets') {
+      const quotas = await readQuotas(config.lanes);
+      const now = Date.now();
       return json({
-        generatedAt: Date.now(),
-        policies: store.budgetStatus(config.budgets ?? []),
-        lanes: config.lanes.map((lane) => ({
-          id: lane.id,
-          agent: lane.agent,
-          model: lane.model,
-          provider: lane.provider,
-          account: lane.account,
-          slots: lane.slots,
-          priority: lane.priority,
-          windows: lane.windows,
-        })),
+        generatedAt: now,
+        policies: store.budgetStatus(config.budgets ?? [], now),
+        lanes: config.lanes.map((lane) => {
+          const observation = quotas.get(lane.id);
+          return {
+            id: lane.id,
+            agent: lane.agent,
+            model: lane.model,
+            provider: lane.provider,
+            account: lane.account,
+            slots: lane.slots,
+            priority: lane.priority,
+            windows: lane.windows,
+            ...(lane.magpieQuota ? { magpieQuota: {
+              reason: magpieQuotaWaitReason(observation, now, lane.magpieQuota.reservePercent),
+              observedAt: observation?.status === 'observed' ? observation.observedAt : null,
+              windows: observation?.status === 'observed' ? observation.windows : [],
+            } } : {}),
+          };
+        }),
       });
     }
     return json({ error: 'not_found' }, 404);
@@ -1030,6 +1085,7 @@ export function startDashboardServer(
     throw new Error('Dashboard port must be an integer between 0 and 65535');
   }
   const sessions = new DashboardSessions(options.sessionTtlMs ?? 28_800_000, Date.now);
+  const readQuotas = options.readMagpieQuotas ?? createMagpieQuotaReader();
   let current = options.settings?.current() ?? config;
   let runtime = { ...options, ...options.configure?.(current) };
   let busy = false;
@@ -1038,7 +1094,7 @@ export function startDashboardServer(
     if (next !== current) {
       current = next;
       runtime = { ...options, ...options.configure?.(current) };
-      handle = dashboardHandler(store, current, sessions, runtime, wakeWorkflows);
+      handle = dashboardHandler(store, current, sessions, runtime, wakeWorkflows, readQuotas);
     }
   }
   async function dispatchWorkflows() {
@@ -1048,17 +1104,24 @@ export function startDashboardServer(
       syncRuntime();
       const starter = runtime.workerStarter;
       if (!starter) return;
-      const readers = current.lanes.filter((lane) => !lane.command?.length);
+      const dispatchConfig = current;
       for (const attempt of store.activeAttempts()) {
         if (/^qf-(chat|turn|step)-/.test(attempt.taskId) && store.getTask(attempt.taskId).status !== 'blocked') {
           recoverInterruptedAttempts(store, current, { taskId: attempt.taskId });
         }
       }
+      const tasks = runnableWorkflowTasks(store, Date.now());
+      if (!tasks.length) return;
+      const ready = tasks.map((task) => {
+        const candidates = lanesForRole(dispatchConfig, store.roleForTask(task));
+        return { task, lanes: task.accessMode === 'read_only' ? candidates.filter(laneSupportsReadOnly) : candidates };
+      });
+      const quotas = await readQuotas([...new Set(ready.flatMap(({ lanes }) => lanes))]);
+      syncRuntime();
       let launches = 0;
-      for (const task of runnableWorkflowTasks(store, Date.now())) {
-        if (options.workflowSignal.aborted || launches === 6) break;
-        const lanes = task.accessMode === 'read_only' ? readers : current.lanes;
-        if (!store.prepareWorkflowTask(task.id, lanes, Date.now(), current.budgets ?? [])) continue;
+      for (const { task, lanes } of ready) {
+        if (options.workflowSignal.aborted || launches === 6 || current !== dispatchConfig) break;
+        if (!store.prepareWorkflowTask(task.id, lanes, Date.now(), dispatchConfig.budgets ?? [], quotas)) continue;
         const requestId = workflowStartRequest(task);
         try {
           const action = store.performDashboardTaskAction({ taskId: task.id, action: 'start', actor: 'workflow-coordinator', requestId });
@@ -1077,14 +1140,15 @@ export function startDashboardServer(
     }
   }
   function wakeWorkflows() { void dispatchWorkflows(); }
-  let handle = dashboardHandler(store, current, sessions, runtime, wakeWorkflows);
+  let handle = dashboardHandler(store, current, sessions, runtime, wakeWorkflows, readQuotas);
   const server = Bun.serve({
     hostname: host,
     port,
     maxRequestBodySize: 131_072,
     fetch(request, server) {
       syncRuntime();
-      if (new URL(request.url).pathname.endsWith('/publication')) server.timeout(request, 120);
+      const path = new URL(request.url).pathname;
+      if (path.endsWith('/publication') || path.startsWith('/api/github/pr-tasks')) server.timeout(request, 120);
       return handle(request);
     },
   });

@@ -13,7 +13,9 @@ import {
   restoreDatabaseBackup,
 } from './backup';
 import { TASK_STATUSES, type QuotaFlowConfig, type TaskStatus } from './domain';
+import { readMagpieQuotas } from './magpie-quota';
 import { reserveNext } from './scheduler';
+import { lanesForRole } from './task-routing';
 import { TaskStore } from './store';
 import { runOnce } from './worker';
 import { recoverInterruptedAttempts } from './recovery';
@@ -27,7 +29,7 @@ import {
   planGitHubActions,
   verifyGitHubWebhookSignature,
 } from './github';
-import { fetchGitHubPullSnapshot } from './github-api';
+import { fetchGitHubPullDetails, fetchGitHubPullSnapshot } from './github-api';
 import { GitHubAppTokenProvider } from './github-app-auth';
 import { triageGitHubChecks } from './github-ci';
 import { runGitHubCiReruns } from './github-ci-rerun';
@@ -35,7 +37,7 @@ import { startGitHubWebhookServer, type GitHubWebhookWorkflowOptions } from './g
 import { materializeGitHubWebhookActions } from './github-webhook-actions';
 import { materializeGitHubActions } from './github-materialize';
 import { startDashboardServer } from './dashboard';
-import { localDashboardPublisher } from './dashboard-publish';
+import { localDashboardPublisher, localGitHubCli, localGitHubToken } from './dashboard-publish';
 import { createDashboardSettings } from './dashboard-settings';
 import {
   DashboardGitHubWriteError,
@@ -122,6 +124,7 @@ async function main() {
       database: config.database,
       worktreeRoot: config.worktreeRoot,
       allowedProviders: config.routing.allowedProviders,
+      roleLanes: config.routing.roleLanes ?? {},
       routedModelApproval: config.routing.routedModelApproval ?? null,
       githubWebhook: config.githubWebhook ?? null,
       githubApproval: config.githubApproval ?? { allowBotApprovals: false },
@@ -261,7 +264,9 @@ async function main() {
     }
 
     if (scope === 'queue' && action === 'next') {
-      const reservation = reserveNext(store, config.lanes, Date.now(), config.budgets);
+      const magpieQuotas = await readMagpieQuotas(config.lanes);
+      const reservation = reserveNext(store, (task) => lanesForRole(config, store.roleForTask(task)),
+        Date.now(), config.budgets, magpieQuotas);
       console.log(JSON.stringify(reservation ?? { status: 'idle' }, null, 2));
       return;
     }
@@ -305,12 +310,15 @@ async function main() {
         settings: createDashboardSettings(absoluteConfigPath, config),
         configure: (current) => {
           const app = current.githubApp;
-          const tokenProvider = app && current.githubApproval?.allowBotApprovals && current.githubProjects?.length
-            ? new GitHubAppTokenProvider(app)
-            : null;
+          const tokenProvider = app && current.githubProjects?.length ? new GitHubAppTokenProvider(app) : null;
+          const gh = tokenProvider ? null : localGitHubCli();
           return {
             publisher: localDashboardPublisher(store, current),
-            ...(tokenProvider ? {
+            readPullRequest: async (repository, pullNumber) => {
+              const token = tokenProvider ? await tokenProvider.getToken() : gh ? await localGitHubToken(gh) : undefined;
+              return fetchGitHubPullDetails(repository, pullNumber, { token, apiUrl: app?.apiUrl });
+            },
+            ...(tokenProvider && current.githubApproval?.allowBotApprovals ? {
               githubActionHandler: async (input) => {
                 const project = current.githubProjects?.find((candidate) =>
                   candidate.repository.toLowerCase() === input.repository);

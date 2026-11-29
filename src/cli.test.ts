@@ -94,6 +94,52 @@ test('dashboard command is local-only and documented in help', async () => {
   }
 });
 
+test('queue next checks Magpie quota before reserving an automatic lane', async () => {
+  const { root, config } = setup();
+  let online = false;
+  const gateway = Bun.serve({
+    hostname: '127.0.0.1', port: 0,
+    fetch() {
+      if (!online) return new Response(null, { status: 503 });
+      return Response.json({ data: [{
+        provider: 'opencode-go', readAt: new Date().toISOString(),
+        windows: [{ name: '5 hours', remaining: 0.5 }],
+      }] });
+    },
+  });
+  try {
+    const now = Date.now();
+    writeFileSync(config, JSON.stringify({
+      version: 1, database: 'state.sqlite', worktreeRoot: 'worktrees', defaultRepo: '.',
+      routing: {
+        allowedProviders: ['magpie', 'local'], roleLanes: { worker: 'auto' },
+        routedModelApproval: { allowed: true, approvedBy: 'test', approvedAt: 'test' },
+      },
+      lanes: [{
+        id: 'auto', model: 'opencode-go/fixture', agent: 'codex', provider: 'magpie', account: 'default',
+        slots: 1, priority: 1, baseUrl: new URL('/v1', gateway.url).href,
+        magpieQuota: { provider: 'opencode-go' },
+        windows: [{ key: 'manual', remaining: 99, reserve: 0, observedAt: now, resetAt: now + 60_000 }],
+      }, {
+        id: 'fallback', model: 'fixture', agent: 'opencode', provider: 'local', account: 'fallback', slots: 1,
+        priority: 50, windows: [{ key: 'available', remaining: 99, reserve: 0, observedAt: now, resetAt: now + 60_000 }],
+      }],
+    }));
+    const task = JSON.parse((await cli(root, ['task', 'add', 'Wait for Magpie'])).stdout);
+    expect(JSON.parse((await cli(root, ['queue', 'next'])).stdout)).toEqual({ status: 'idle' });
+    const events = JSON.parse((await cli(root, ['task', 'events', task.id])).stdout);
+    expect(events.at(-1)).toMatchObject({ kind: 'waiting_quota', detail: { filters: [{ laneId: 'auto', reason: 'magpie_unavailable' }] } });
+    online = true;
+    await cli(root, ['task', 'retry', task.id]);
+    expect(JSON.parse((await cli(root, ['queue', 'next'])).stdout)).toMatchObject({
+      attempt: { laneId: 'auto', taskId: task.id }, filters: [{ laneId: 'auto', reason: 'eligible' }],
+    });
+  } finally {
+    gateway.stop(true);
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test('creates, inspects and restores a database backup through the CLI', async () => {
   const { root } = setup();
   const backup = join(root, 'snapshot.sqlite');

@@ -8,10 +8,15 @@ import type {
   GitHubProjectConfig,
   GitHubWebhookConfig,
   LaneConfig,
+  MagpieQuotaConfig,
   Provider,
   QuotaFlowConfig,
   QuotaWindow,
+  RoleLanes,
 } from './domain';
+import { TASK_ROLES } from './domain';
+import { magpieQuotaUrl } from './magpie-quota';
+import { laneSupportsReadOnly } from './task-routing';
 
 const providers: Provider[] = ['native', 'local', 'magpie'];
 const agents: AgentKind[] = ['codex', 'opencode'];
@@ -54,6 +59,17 @@ function parseWindow(value: unknown, field: string): QuotaWindow {
   };
 }
 
+function parseMagpieQuota(value: unknown, field: string, provider: Provider, baseUrl?: string): MagpieQuotaConfig {
+  if (provider !== 'magpie') fail(`${field} requires a Magpie lane`);
+  if (!magpieQuotaUrl(baseUrl)) fail(`${field} requires a valid Magpie baseUrl`);
+  const raw = object(value, field);
+  const upstream = text(raw.provider, `${field}.provider`).trim();
+  const user = raw.user === undefined ? undefined : text(raw.user, `${field}.user`).trim();
+  const reservePercent = raw.reservePercent === undefined ? 0 : number(raw.reservePercent, `${field}.reservePercent`);
+  if (reservePercent < 0 || reservePercent > 100) fail(`${field}.reservePercent must be between 0 and 100`);
+  return { provider: upstream, ...(user ? { user } : {}), reservePercent };
+}
+
 function parseLane(value: unknown, index: number): LaneConfig {
   const field = `lanes[${index}]`;
   const raw = object(value, field);
@@ -64,8 +80,12 @@ function parseLane(value: unknown, index: number): LaneConfig {
   const priority = number(raw.priority, `${field}.priority`);
   const slots = number(raw.slots, `${field}.slots`);
   if (!Number.isInteger(slots) || slots < 1) fail(`${field}.slots must be a positive integer`);
-  if (!Array.isArray(raw.windows)) fail(`${field}.windows must be an array`);
-  const windows = raw.windows.map((window, position) => parseWindow(window, `${field}.windows[${position}]`));
+  const baseUrl = raw.baseUrl === undefined ? undefined : text(raw.baseUrl, `${field}.baseUrl`);
+  const magpieQuota = raw.magpieQuota === undefined ? undefined
+    : parseMagpieQuota(raw.magpieQuota, `${field}.magpieQuota`, provider, baseUrl);
+  const rawWindows = magpieQuota && raw.windows === undefined ? [] : raw.windows;
+  if (!Array.isArray(rawWindows)) fail(`${field}.windows must be an array`);
+  const windows = rawWindows.map((window, position) => parseWindow(window, `${field}.windows[${position}]`));
   const keys = new Set<string>();
   for (const window of windows) {
     if (keys.has(window.key)) fail(`${field}.windows contains duplicate key ${window.key}`);
@@ -77,7 +97,6 @@ function parseLane(value: unknown, index: number): LaneConfig {
     command = raw.command.map((part, position) => text(part, `${field}.command[${position}]`));
   }
   const executable = raw.executable === undefined ? undefined : text(raw.executable, `${field}.executable`);
-  const baseUrl = raw.baseUrl === undefined ? undefined : text(raw.baseUrl, `${field}.baseUrl`);
   const timeoutMs = raw.timeoutMs === undefined ? undefined : number(raw.timeoutMs, `${field}.timeoutMs`);
   if (timeoutMs !== undefined && (!Number.isInteger(timeoutMs) || timeoutMs < 1000)) {
     fail(`${field}.timeoutMs must be an integer of at least 1000`);
@@ -94,6 +113,7 @@ function parseLane(value: unknown, index: number): LaneConfig {
     priority,
     slots,
     windows,
+    ...(magpieQuota ? { magpieQuota } : {}),
     ...(command ? { command } : {}),
     ...(executable ? { executable } : {}),
     ...(baseUrl ? { baseUrl } : {}),
@@ -273,6 +293,24 @@ function parseGitHubProject(value: unknown, index: number, root: string): GitHub
   };
 }
 
+function parseRoleLanes(value: unknown, lanes: LaneConfig[]): RoleLanes {
+  const raw = object(value, 'routing.roleLanes');
+  if (Object.keys(raw).some((key) => !TASK_ROLES.some((role) => role === key))) {
+    fail('routing.roleLanes contains an unsupported role');
+  }
+  const result: RoleLanes = {};
+  for (const role of TASK_ROLES) {
+    if (!Object.hasOwn(raw, role)) continue;
+    const field = `routing.roleLanes.${role}`;
+    const id = text(raw[role], field);
+    const lane = lanes.find((candidate) => candidate.id === id);
+    if (!lane) fail(`${field} must reference a configured lane`);
+    if (role !== 'worker' && !laneSupportsReadOnly(lane)) fail(`${field} requires a read-only-capable lane`);
+    result[role] = id;
+  }
+  return result;
+}
+
 export function normalizeConfig(value: unknown, file: string): QuotaFlowConfig {
   const raw = object(value, 'config');
   if (raw.version !== 1) fail('version must be 1');
@@ -298,6 +336,7 @@ export function normalizeConfig(value: unknown, file: string): QuotaFlowConfig {
       fail(`lane ${lane.id} uses disallowed provider ${lane.provider}`);
     }
   }
+  const roleLanes = routing.roleLanes === undefined ? undefined : parseRoleLanes(routing.roleLanes, lanes);
 
   let routedModelApproval: QuotaFlowConfig['routing']['routedModelApproval'];
   if (routing.routedModelApproval !== undefined) {
@@ -343,7 +382,7 @@ export function normalizeConfig(value: unknown, file: string): QuotaFlowConfig {
     database: resolvePath(root, text(raw.database, 'database')),
     worktreeRoot: resolvePath(root, text(raw.worktreeRoot, 'worktreeRoot')),
     ...(raw.defaultRepo === undefined ? {} : { defaultRepo: resolvePath(root, text(raw.defaultRepo, 'defaultRepo')) }),
-    routing: { allowedProviders, ...(routedModelApproval ? { routedModelApproval } : {}) },
+    routing: { allowedProviders, ...(routedModelApproval ? { routedModelApproval } : {}), ...(roleLanes ? { roleLanes } : {}) },
     ...(githubWebhook ? { githubWebhook } : {}),
     ...(githubApproval ? { githubApproval } : {}),
     ...(githubApp ? { githubApp } : {}),

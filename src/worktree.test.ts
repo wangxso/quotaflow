@@ -63,7 +63,7 @@ test('rejects an existing non-worktree directory', () => {
   }
 });
 
-test('fetches missing GitHub base and pull head commits from the configured remote', () => {
+test('fetches missing GitHub base and pull head commits from the configured remote', async () => {
   const root = mkdtempSync(join(tmpdir(), 'quotaflow-worktree-fetch-'));
   try {
     const source = join(root, 'source');
@@ -86,7 +86,7 @@ test('fetches missing GitHub base and pull head commits from the configured remo
     worktreeGit(consumer, ['remote', 'add', 'origin', remote]);
     worktreeGit(consumer, ['fetch', 'origin', base]);
     expect(commitExists(consumer, head)).toBe(false);
-    fetchGitHubCommits(consumer, 'origin', [head, base]);
+    await fetchGitHubCommits(consumer, 'origin', [head, base]);
     expect(commitExists(consumer, head)).toBe(true);
     expect(commitExists(consumer, base)).toBe(true);
   } finally {

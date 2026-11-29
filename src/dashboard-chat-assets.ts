@@ -175,8 +175,7 @@ function chatStatus(flow) {
 }
 
 function chatTaskRole(task) {
-  return /^qf-(chat|turn)-[0-9a-f]{32}$/.test(task.id)
-    ? '协调智能体' : labelFor(labels.taskRole, task.accessMode, '未知角色');
+  return labelFor(labels.taskRole, task.role, '未知角色');
 }
 
 function showChatError(message) {

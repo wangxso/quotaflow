@@ -15,6 +15,8 @@ import type {
   UsageStatus,
 } from './domain';
 import { reserveNext } from './scheduler';
+import { readMagpieQuotas } from './magpie-quota';
+import { lanesForRole } from './task-routing';
 import type { TaskStore } from './store';
 import {
   assertSeparateAttemptDirectory,
@@ -73,14 +75,19 @@ export async function runOnce(
       ...(options.taskId ? { taskId: options.taskId } : {}),
     });
   }
-  const reservedAt = clock();
   const targeted = options.taskId ? store.findTask(options.taskId) : null;
-  const readers = targeted?.accessMode === 'read_only'
-    ? config.lanes.filter((lane) => agentFor(lane)?.supportsReadOnly)
-    : [];
+  const lanesForTask = (task: Task) => {
+    const candidates = lanesForRole(config, store.roleForTask(task));
+    if (task.accessMode === 'write' || !targeted) return candidates;
+    const readers = candidates.filter((lane) => agentFor(lane)?.supportsReadOnly);
+    return readers.length ? readers : candidates;
+  };
+  const lanes = targeted ? lanesForTask(targeted) : config.lanes;
+  const magpieQuotas = lanes.some((lane) => lane.magpieQuota) ? await readMagpieQuotas(lanes) : undefined;
+  const reservedAt = clock();
   const reservation = options.taskId
-    ? store.reserve(options.taskId, readers.length ? readers : config.lanes, reservedAt, config.budgets)
-    : reserveNext(store, config.lanes, reservedAt, config.budgets);
+    ? store.reserve(options.taskId, lanes, reservedAt, config.budgets, magpieQuotas)
+    : reserveNext(store, lanesForTask, reservedAt, config.budgets, magpieQuotas);
   if (!reservation) return null;
   const attempt = reservation.attempt;
   const finishedAt = () => Math.max(attempt.startedAt, clock());

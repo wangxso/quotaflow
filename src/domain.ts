@@ -1,6 +1,9 @@
 export type Provider = 'native' | 'local' | 'magpie';
 export type AgentKind = 'codex' | 'opencode';
 export type TaskAccessMode = 'write' | 'read_only';
+export const TASK_ROLES = ['coordinator', 'worker', 'reviewer'] as const;
+export type TaskRole = typeof TASK_ROLES[number];
+export type RoleLanes = Partial<Record<TaskRole, string>>;
 
 export const TASK_STATUSES = [
   'queued',
@@ -27,6 +30,12 @@ export interface QuotaWindow {
   resetAt: number;
 }
 
+export interface MagpieQuotaConfig {
+  provider: string;
+  user?: string;
+  reservePercent: number;
+}
+
 export interface LaneConfig {
   id: string;
   agent: AgentKind;
@@ -36,6 +45,7 @@ export interface LaneConfig {
   priority: number;
   slots: number;
   windows: QuotaWindow[];
+  magpieQuota?: MagpieQuotaConfig;
   command?: string[];
   executable?: string;
   baseUrl?: string;
@@ -52,6 +62,7 @@ export interface RoutedModelApproval {
 export interface RoutingConfig {
   allowedProviders: Provider[];
   routedModelApproval?: RoutedModelApproval;
+  roleLanes?: RoleLanes;
 }
 
 export interface GitHubWebhookConfig {
