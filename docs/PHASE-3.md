@@ -20,6 +20,7 @@ bun run src/cli.ts dashboard --config quotaflow.config.json
 - 组合筛选：项目与时间范围作用于任务、事件和 GitHub 数据；Tasks 可再按 Lane 筛选，GitHub 可再按审查状态筛选，筛选偏好保存在本地浏览器。
 - 实时事件：`/api/events/stream` 通过 SSE 从 SQLite event cursor 增量推送任务和运行状态，断线后自动重连。
 - 受控任务操作：支持 `start`、`cancel` 和 `retry`，均要求明确确认；动作请求写入 `dashboard_action`，Worker 启动和退出写入独立生命周期事件。
+- 任务页的「清除历史记录」默认选择已取消任务，按所选项目和状态预览数量。确认后从工作台列表、统计和事件流移出任务。操作记录、执行尝试、检查点和用量保留，可用 `task show` 与 `task events` 追溯。
 - 受控 GitHub 操作：配置 GitHub App、显式允许 Bot 批准并映射仓库后，可对 current-head 门禁执行 `approve` 或 `merge`。操作前重新拉取 PR，HEAD、分支或 fork 变化会中止；合并还会重新检查 CI、审查和 mergeable 状态。
 - 状态备份与恢复：`backup create` 可在服务运行时生成一致性 SQLite 快照，`backup inspect` 只读验证完整性、schema 和记录数，`backup restore --force` 在停机窗口内原子替换数据库并保留回滚副本。
 
@@ -69,10 +70,12 @@ macOS 当前通过 `com.quotaflow.dashboard` LaunchAgent 常驻，并由现有�
 - `GET /api/tasks`
 - `GET /api/tasks/:id`
 - `GET /api/tasks/:id/workers/:requestId/log`
+- `GET /api/task-history`
 - `GET /api/github`
 - `GET /api/budgets`
 - `GET /api/config`
 - `POST /api/tasks/:id/actions`
+- `POST /api/task-history`
 - `POST /api/github/actions`
 
 ## 独立发行包与启动验证

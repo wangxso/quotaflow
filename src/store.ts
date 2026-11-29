@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import type { Database } from 'bun:sqlite';
 import type {
   Attempt,
@@ -70,6 +70,22 @@ export interface DashboardTaskActionInput {
 export interface DashboardTaskActionResult {
   task: Task;
   replayed: boolean;
+}
+
+export const dashboardHistoryClearedEvent = 'dashboard_history_cleared';
+
+const dashboardHistoryCleared = `EXISTS (
+  SELECT 1 FROM events AS history
+  WHERE history.task_id = tasks.id AND history.kind = '${dashboardHistoryClearedEvent}'
+)`;
+
+export interface DashboardHistoryQuery {
+  scope: 'cancelled' | 'completed' | 'all';
+  repository: string | null;
+}
+
+function historyDigest(value: unknown): string {
+  return createHash('sha256').update(JSON.stringify(value)).digest('hex');
 }
 
 export interface DashboardWorkerEventInput {
@@ -173,12 +189,14 @@ export interface TaskEventRecord extends EventRecord {
   taskTitle: string;
   taskStatus: TaskStatus;
   taskRepoPath: string;
+  taskHistoryCleared: boolean;
 }
 
 type TaskEventRow = EventRow & {
   task_title: string;
   task_status: TaskStatus;
   task_repo_path: string;
+  task_history_cleared: number;
 };
 
 type UsageRow = {
@@ -511,11 +529,17 @@ export class TaskStore {
     return attemptFrom(row);
   }
 
-  listTasks(status?: TaskStatus): Task[] {
-    const rows = status
-      ? this.db.query<TaskRow, [TaskStatus]>('SELECT * FROM tasks WHERE status = ? ORDER BY created_at, id').all(status)
-      : this.db.query<TaskRow, []>('SELECT * FROM tasks ORDER BY created_at, id').all();
-    return rows.map(taskFrom);
+  listTasks(status?: TaskStatus, { includeCleared = true }: { includeCleared?: boolean } = {}): Task[] {
+    const filters: string[] = [];
+    const parameters: TaskStatus[] = [];
+    if (status) {
+      filters.push('status = ?');
+      parameters.push(status);
+    }
+    if (!includeCleared) filters.push(`NOT ${dashboardHistoryCleared}`);
+    const where = filters.length ? `WHERE ${filters.join(' AND ')}` : '';
+    return this.db.query<TaskRow, TaskStatus[]>(`SELECT * FROM tasks ${where} ORDER BY created_at, id`)
+      .all(...parameters).map(taskFrom);
   }
 
   listRunnable(now = Date.now()): Task[] {
@@ -582,7 +606,7 @@ export class TaskStore {
     }
     return this.db.query<TaskEventRow, [number, number]>(`
       SELECT events.*, tasks.title AS task_title, tasks.status AS task_status,
-        tasks.repo_path AS task_repo_path
+        tasks.repo_path AS task_repo_path, ${dashboardHistoryCleared} AS task_history_cleared
       FROM events
       JOIN tasks ON tasks.id = events.task_id
       WHERE events.id > ?
@@ -593,6 +617,7 @@ export class TaskStore {
       taskTitle: row.task_title,
       taskStatus: row.task_status,
       taskRepoPath: row.task_repo_path,
+      taskHistoryCleared: Boolean(row.task_history_cleared),
     }));
   }
 
@@ -1243,6 +1268,53 @@ export class TaskStore {
 
   cancel(taskId: string, now = Date.now()): Task {
     return this.db.transaction(() => this.#cancel(taskId, now)).immediate();
+  }
+
+  #dashboardHistoryTargets(query: DashboardHistoryQuery, matchesRepository: (path: string) => boolean) {
+    const tasks = this.db.query<Pick<TaskRow, 'id' | 'repo_path' | 'status' | 'updated_at'>, [string, string]>(`
+      SELECT id, repo_path, status, updated_at FROM tasks
+      WHERE status IN ('cancelled', 'completed') AND (? = 'all' OR status = ?)
+        AND NOT ${dashboardHistoryCleared}
+        AND NOT EXISTS (SELECT 1 FROM attempts WHERE task_id = tasks.id AND stage <> 'done')
+      ORDER BY id
+    `).all(query.scope, query.scope).filter((task) => matchesRepository(task.repo_path));
+    const previewToken = historyDigest([query.scope, query.repository, tasks.map((task) => [task.id, task.status, task.updated_at])]);
+    return { tasks, previewToken };
+  }
+
+  previewDashboardHistory(query: DashboardHistoryQuery, matchesRepository: (path: string) => boolean) {
+    const { tasks, previewToken } = this.#dashboardHistoryTargets(query, matchesRepository);
+    return { count: tasks.length, previewToken };
+  }
+
+  clearDashboardHistory(
+    query: DashboardHistoryQuery,
+    matchesRepository: (path: string) => boolean,
+    input: { requestId: string; previewToken: string; actor: string; now?: number },
+  ) {
+    const requestHash = historyDigest([query.scope, query.repository, input.previewToken]);
+    const now = input.now ?? Date.now();
+    return this.db.transaction(() => {
+      const previous = this.db.query<{ request_hash: string; count: number }, [string, string]>(`
+        SELECT json_extract(detail, '$.requestHash') AS request_hash, count(*) AS count
+        FROM events
+        WHERE kind = ? AND json_extract(detail, '$.requestId') = ?
+        GROUP BY request_hash
+      `).get(dashboardHistoryClearedEvent, input.requestId);
+      if (previous) {
+        if (previous.request_hash !== requestHash) return { error: 'history_request_conflict' } as const;
+        return { count: previous.count, replayed: true };
+      }
+
+      const { tasks, previewToken } = this.#dashboardHistoryTargets(query, matchesRepository);
+      if (previewToken !== input.previewToken) return { error: 'history_changed' } as const;
+      for (const task of tasks) {
+        this.#event(task.id, null, dashboardHistoryClearedEvent, {
+          actor: input.actor, requestId: input.requestId, requestHash, scope: query.scope, repository: query.repository,
+        }, now);
+      }
+      return { count: tasks.length, replayed: false };
+    }).immediate();
   }
 
   performDashboardTaskAction(input: DashboardTaskActionInput): DashboardTaskActionResult {

@@ -117,6 +117,7 @@ test('dashboard serves a guarded local API, SSE and combined filters', async () 
     expect(pageHtml).toContain('任务流转');
     expect(pageHtml).toContain('代码合并路径');
     expect(pageHtml).toContain('id="task-phase-filter"');
+    expect(pageHtml).toContain('清除历史记录');
     expect(pageHtml).toContain('全部执行通道');
     expect(pageHtml).toContain('最近任务');
     expect(pageHtml).toContain('id="time-filter"');
@@ -512,6 +513,114 @@ test('dashboard reports actual task stages and links planned work to the same co
       expect.objectContaining({ pullNumber: 18, headSha: newerHead, nextActions: [{ kind: 'independent_review', reasonCodes: ['independent_review_missing'], taskId: null }] }),
       expect.objectContaining({ pullNumber: 19, nextActions: [] }),
     ]));
+  } finally {
+    server.stop(true);
+    db.close();
+  }
+});
+
+test('dashboard clears only the confirmed task history and preserves execution accounting', async () => {
+  const db = openDatabase(':memory:');
+  const store = new TaskStore(db);
+  const settings = config();
+  const budget = { account: 'default', unit: 'fixture', limit: 5, reserve: 0, windowMs: 60_000, holdPerAttempt: 1 };
+  settings.budgets = [budget];
+  const server = startDashboardServer(store, settings, { port: 0 });
+  const now = Date.now();
+  const read = async (path: string) => {
+    const response = await fetch(new URL(path, server.url));
+    expect(response.status).toBe(200);
+    return response.json();
+  };
+  try {
+    const make = (id: string, repoPath = settings.defaultRepo!) => store.createTask({
+      id, title: id, repoPath, workspacePath: join(settings.worktreeRoot, id), now,
+    });
+    const cancelled = store.cancel(make('cancelled-fixture').id, now);
+    const other = store.cancel(make('other-fixture', '/tmp/quotaflow-other-repo').id, now);
+    const waiting = make('queued-fixture');
+    const completed = make('completed-fixture');
+    const lane = { ...settings.lanes[0]!, windows: [{ key: 'test', remaining: 5, reserve: 0, observedAt: now, resetAt: now + 60_000 }] };
+    const first = store.reserve(completed.id, [lane], now, [budget])!;
+    const checkpoint = 'a'.repeat(40);
+    store.settle(first.attempt.id, checkpoint, 'completed', 'fixture', 0, now);
+    const active = make('active-fixture');
+    store.reserve(active.id, [lane], now, [budget]);
+
+    const session = await fetch(new URL('/api/session', server.url));
+    const credentials = await session.json();
+    expect(credentials.historyClear).toBe(true);
+    const headers = {
+      origin: server.url.origin,
+      cookie: session.headers.get('set-cookie')!.split(';')[0]!,
+      'content-type': 'application/json',
+      'x-quotaflow-csrf': credentials.csrfToken,
+    };
+    const clear = (body: unknown, overrides?: Record<string, string>) => fetch(new URL('/api/task-history', server.url), {
+      method: 'POST', headers: { ...headers, ...overrides }, body: JSON.stringify(body),
+    });
+    const scope = { scope: 'cancelled', repository: 'owner/repo' };
+    const previewPath = '/api/task-history?' + new URLSearchParams(scope);
+    const initial = await read(previewPath);
+    expect(initial.count).toBe(1);
+    const request = { ...scope, previewToken: initial.previewToken, requestId: 'history-request-one' };
+    expect((await clear(request, { origin: 'http://other.test' })).status).toBe(403);
+    expect((await clear(request, { 'x-quotaflow-csrf': '' })).status).toBe(403);
+    expect((await clear({ ...request, previewToken: '' })).status).toBe(403);
+
+    const late = store.cancel(make('late-fixture').id, now);
+    const stale = await clear(request);
+    expect(stale.status).toBe(409);
+    expect(await stale.json()).toEqual({ error: 'history_changed' });
+    expect((await read(previewPath)).count).toBe(2);
+
+    const beforeClear = store.latestEventId();
+    const updated = { ...request, previewToken: (await read(previewPath)).previewToken };
+    const requests = [updated, { ...updated, requestId: 'history-request-two' }];
+    const results = await Promise.all(requests.map((item) => clear(item)));
+    expect(results.map((result) => result.status).sort()).toEqual([200, 409]);
+    const winner = results.findIndex((result) => result.ok);
+    expect(await results[winner]!.json()).toEqual({ count: 2, replayed: false });
+    expect(await (await clear(requests[winner]!)).json()).toEqual({ count: 2, replayed: true });
+    const reused = await clear({ ...requests[winner], scope: 'all' });
+    expect(reused.status).toBe(409);
+    expect(await reused.json()).toEqual({ error: 'history_request_conflict' });
+    expect((await read(previewPath)).count).toBe(0);
+    expect((await read('/api/tasks?status=cancelled')).items.map((task: { id: string }) => task.id)).toEqual([other.id]);
+    expect(store.events(cancelled.id).filter((event) => event.kind === 'dashboard_history_cleared')).toHaveLength(1);
+    expect(store.getTask(late.id).status).toBe('cancelled');
+
+    store.recordDashboardWorkerEvent({ taskId: cancelled.id, requestId: 'fixture-worker', outcome: 'exited', exitCode: 0, now });
+    const events = await fetch(new URL('/api/events/stream?cursor=' + beforeClear, server.url));
+    const reader = events.body!.getReader();
+    let stream = '';
+    try {
+      while (!stream.includes('event: events')) {
+        const chunk = await reader.read();
+        if (chunk.done) break;
+        stream += new TextDecoder().decode(chunk.value);
+      }
+    } finally {
+      await reader.cancel();
+    }
+    expect(stream).toContain('"kind":"dashboard_history_cleared"');
+    expect(stream).toContain('"task":null');
+    expect(stream).not.toContain('dashboard_worker_exited');
+
+    const budgetBefore = store.budgetStatus([budget], now);
+    const attemptBefore = store.attempts(completed.id);
+    const all = await read('/api/task-history?scope=all');
+    expect(all.count).toBe(2);
+    expect(await (await clear({ scope: 'all', repository: null, previewToken: all.previewToken, requestId: 'history-finished' })).json())
+      .toEqual({ count: 2, replayed: false });
+    const visible = (await read('/api/tasks')).items.map((task: { id: string }) => task.id).sort();
+    expect(visible).toEqual([active.id, waiting.id]);
+    const overview = await read('/api/overview');
+    expect(overview.tasks).toMatchObject({ total: 2, activeAttempts: 1, byStatus: { completed: 0, cancelled: 0 } });
+    expect(overview.recentEvents.every((event: { taskId: string }) => visible.includes(event.taskId))).toBe(true);
+    expect(store.getTask(completed.id).checkpoint).toBe(checkpoint);
+    expect(store.attempts(completed.id)).toEqual(attemptBefore);
+    expect(store.budgetStatus([budget], now)).toEqual(budgetBefore);
   } finally {
     server.stop(true);
     db.close();

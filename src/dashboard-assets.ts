@@ -1,5 +1,6 @@
 import { dashboardLabels } from './dashboard-labels';
 import { dashboardTaskStages } from './dashboard-workflow';
+import { dashboardHistoryClearedEvent } from './store';
 
 export const dashboardHtml = `<!doctype html>
 <html lang="zh-CN">
@@ -154,8 +155,9 @@ export const dashboardHtml = `<!doctype html>
       <section class="view" data-view-panel="tasks" aria-labelledby="view-title">
         <section class="panel">
           <div class="panel-heading panel-heading-wrap">
-            <div>
+            <div class="task-heading">
               <h2>任务队列</h2>
+              <button id="history-clear-button" class="text-button" type="button" hidden>清除历史记录</button>
             </div>
             <div class="task-tools">
               <label class="search-field">
@@ -182,6 +184,7 @@ export const dashboardHtml = `<!doctype html>
               </label>
             </div>
           </div>
+          <div id="history-notice" class="history-notice" role="status" hidden></div>
           <div class="table-wrap">
             <table class="data-table">
               <thead>
@@ -310,6 +313,28 @@ export const dashboardHtml = `<!doctype html>
       <div class="action-dialog-buttons">
         <button id="action-dialog-cancel" class="secondary-button" type="button">取消</button>
         <button id="action-dialog-confirm" class="danger-button" type="button">确认</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="history-dialog" class="action-dialog" aria-labelledby="history-title">
+    <form method="dialog" class="action-dialog-shell">
+      <h2 id="history-title">清除历史记录</h2>
+      <p id="history-project"></p>
+      <label class="select-field history-scope">
+        <span>任务状态</span>
+        <select id="history-scope">
+          <option value="cancelled">已取消</option>
+          <option value="completed">已完成</option>
+          <option value="all">已取消和已完成</option>
+        </select>
+      </label>
+      <p id="history-preview" role="status"></p>
+      <p>清除后，相关任务将从工作流、任务列表和事件流移出。执行记录、检查点和用量留档。</p>
+      <div id="history-error" class="action-dialog-error" hidden></div>
+      <div class="action-dialog-buttons">
+        <button id="history-cancel" class="secondary-button" type="button">取消</button>
+        <button id="history-confirm" class="danger-button" type="button" disabled>确认清除</button>
       </div>
     </form>
   </dialog>
@@ -546,6 +571,9 @@ button.flow-card:hover, .flow-card[data-state="current"] { border-color: rgba(14
 .map-item strong { display: block; font-size: 12px; }
 .map-item small { display: block; margin-top: 6px; color: var(--muted); font: 10px/1.5 var(--mono); }
 .task-tools { display: flex; gap: 9px; flex-wrap: wrap; }
+.task-heading { display: grid; justify-items: start; gap: 7px; }
+.task-heading button { padding-inline: 0; }
+.history-notice { padding: 10px 15px; color: var(--mint); background: var(--mint-dim); font-size: 12px; }
 .search-field input, .select-field select {
   height: 36px; border: 1px solid var(--line); background: var(--bg-raised); color: var(--text); padding: 0 11px; font-size: 12px;
 }
@@ -643,6 +671,8 @@ button.flow-card:hover, .flow-card[data-state="current"] { border-color: rgba(14
 .action-dialog-shell { padding: 22px; }
 .action-dialog-shell h2 { margin-bottom: 10px; }
 .action-dialog-shell p { color: var(--muted); font-size: 12px; line-height: 1.6; }
+.history-scope { display: grid; gap: 6px; color: var(--muted); font-size: 12px; }
+.action-dialog-shell #history-preview { margin: 12px 0 8px; color: var(--text); }
 .github-action-target {
   display: block; margin-top: 12px; padding: 9px 10px; overflow-wrap: anywhere;
   border: 1px solid var(--line); background: #080d10; color: var(--text); font: 10px/1.5 var(--mono);
@@ -690,6 +720,7 @@ button.flow-card:hover, .flow-card[data-state="current"] { border-color: rgba(14
 
 export const dashboardJs = `const labels = ${JSON.stringify(dashboardLabels)};
 const taskStages = ${JSON.stringify(dashboardTaskStages)};
+const historyClearedEvent = ${JSON.stringify(dashboardHistoryClearedEvent)};
 
 function storedPreference(key) {
   try {
@@ -1038,7 +1069,91 @@ async function executeGithubAction() {
   }
 }
 
+let historyPreviewLoad = 0;
+let pendingHistory = null;
+
+function historyError(message) {
+  const error = $('#history-error');
+  error.hidden = !message;
+  error.textContent = message || '';
+}
+
+async function loadHistoryPreview() {
+  const load = ++historyPreviewLoad;
+  const dialog = $('#history-dialog');
+  const scope = $('#history-scope').value;
+  const repository = state.project || null;
+  const confirm = $('#history-confirm');
+  const output = $('#history-preview');
+  pendingHistory = null;
+  confirm.disabled = true;
+  historyError(null);
+  $('#history-project').textContent = (repository || '全部项目') + ' · 全部时间';
+  output.textContent = '正在读取清除范围…';
+  const params = new URLSearchParams({ scope });
+  if (repository) params.set('repository', repository);
+  try {
+    const preview = await api('/api/task-history?' + params);
+    if (load !== historyPreviewLoad || !dialog.open) return;
+    pendingHistory = { scope, repository, count: preview.count, previewToken: preview.previewToken, requestId: requestId() };
+    output.textContent = preview.count > 0 ? '将清除 ' + preview.count + ' 条历史任务' : '没有符合条件的历史任务';
+    confirm.disabled = preview.count === 0;
+  } catch (error) {
+    if (load !== historyPreviewLoad || !dialog.open) return;
+    output.textContent = '';
+    historyError(errorMessage(error, '无法读取预览，请关闭后重试'));
+  }
+}
+
+function openHistoryDialog() {
+  if (!state.session?.historyClear) return;
+  $('#history-scope').value = 'cancelled';
+  $('#history-dialog').showModal();
+  void loadHistoryPreview();
+}
+
+async function executeHistoryClear() {
+  const pending = pendingHistory;
+  const session = state.session;
+  if (!pending?.count || !session?.historyClear) return;
+  const confirm = $('#history-confirm');
+  const cancel = $('#history-cancel');
+  const scope = $('#history-scope');
+  if (scope.disabled) return;
+  confirm.disabled = cancel.disabled = scope.disabled = true;
+  historyError(null);
+  try {
+    const { count, ...selection } = pending;
+    const response = await fetch('/api/task-history', {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: { 'content-type': 'application/json', 'x-quotaflow-csrf': session.csrfToken },
+      body: JSON.stringify(selection),
+    });
+    const body = await response.json().catch(() => ({}));
+    if (response.status === 409 && ['history_changed', 'history_request_conflict'].includes(body?.error)) {
+      await loadHistoryPreview();
+      if (pendingHistory) historyError(requestError(body, response.status).message);
+      return;
+    }
+    if (!response.ok) throw requestError(body, response.status);
+    const notice = $('#history-notice');
+    notice.textContent = '已清除 ' + body.count + ' 条历史任务';
+    notice.hidden = false;
+    $('#history-dialog').close();
+    await refresh();
+  } catch (error) {
+    historyError(errorMessage(error, '清除结果待确认，请用同一预览重试'));
+  } finally {
+    confirm.disabled = !pendingHistory?.count;
+    cancel.disabled = scope.disabled = false;
+  }
+}
+
+let refreshLoad = 0;
+
 async function refresh() {
+  const load = ++refreshLoad;
   const button = $('#refresh-button');
   button.disabled = true;
   try {
@@ -1050,6 +1165,7 @@ async function refresh() {
       api('/api/config'),
       api('/api/session'),
     ]);
+    if (load !== refreshLoad) return;
     state.overview = overview;
     state.tasks = tasks.items || [];
     state.github = github;
@@ -1062,9 +1178,9 @@ async function refresh() {
     if (!state.eventSource) connectEventStream();
     $('#last-updated').textContent = '更新于 ' + formatDate(overview.generatedAt);
   } catch (error) {
-    setError(errorMessage(error, '无法读取工作台数据，请刷新后重试'));
+    if (load === refreshLoad) setError(errorMessage(error, '无法读取工作台数据，请刷新后重试'));
   } finally {
-    button.disabled = false;
+    if (load === refreshLoad) button.disabled = false;
   }
 }
 
@@ -1125,11 +1241,21 @@ function mergeLiveEvents(events) {
   if (!Array.isArray(events)) throw new Error('事件列表格式无效');
   const byTask = new Map(state.tasks.map((task) => [task.id, task]));
   const recent = state.overview?.recentEvents || [];
+  const cleared = new Set();
   const openTaskId = $('#task-dialog').open ? $('#task-dialog').dataset.taskId : null;
   let changed = false;
   let openTaskChanged = false;
   for (const event of events) {
-    if (!Number.isSafeInteger(event.id) || event.id <= state.lastEventId) continue;
+    if (!Number.isSafeInteger(event.id)) continue;
+    if (event.kind === historyClearedEvent) {
+      state.lastEventId = Math.max(state.lastEventId ?? 0, event.id);
+      cleared.add(event.taskId);
+      byTask.delete(event.taskId);
+      if (event.taskId === openTaskId) $('#task-dialog').close();
+      changed = true;
+      continue;
+    }
+    if (event.id <= state.lastEventId || cleared.has(event.taskId)) continue;
     state.lastEventId = event.id;
     if (event.task && matchesProject(event.task.repository)) {
       byTask.set(event.task.id, event.task);
@@ -1151,12 +1277,14 @@ function mergeLiveEvents(events) {
   if (!changed) return;
   state.tasks = [...byTask.values()];
   if (state.overview) state.overview.recentEvents = recent
+    .filter((event) => !cleared.has(event.taskId))
     .sort((left, right) => right.createdAt - left.createdAt)
     .slice(0, 40);
   renderOverview();
   renderTasks();
   if (state.view === 'github') renderGithub();
   if (openTaskChanged) void refreshOpenTaskFlow(openTaskId);
+  if (cleared.size) void refresh();
   $('#last-updated').textContent = '实时更新 ' + formatDate(Date.now());
   setLiveState('live');
 }
@@ -1178,6 +1306,7 @@ function selectView(view) {
 }
 
 function renderAll() {
+  $('#history-clear-button').hidden = !state.session?.historyClear;
   populateProjectFilter();
   populateLaneFilter();
   renderOverview();
@@ -1411,7 +1540,11 @@ function gateNextStep(gate, closed, latest) {
     }
     if (action.taskId) {
       const task = state.tasks.find((candidate) => candidate.id === action.taskId);
-      const button = element('button', 'text-button', '查看任务' + (task ? ' · ' + labelFor(labels.taskStatus, task.status) : ''));
+      if (!task) {
+        list.append(element('span', 'faint', '关联任务已清除'));
+        continue;
+      }
+      const button = element('button', 'text-button', '查看任务 · ' + labelFor(labels.taskStatus, task.status));
       button.type = 'button';
       button.addEventListener('click', () => openTask(action.taskId));
       list.append(button);
@@ -1898,6 +2031,7 @@ $('#project-filter').addEventListener('change', (event) => {
   savePreference('quotaflow.dashboard.project', state.project);
   renderAll();
   connectEventStream();
+  void refresh();
 });
 $('#time-filter').addEventListener('change', (event) => {
   state.timeRange = event.target.value;
@@ -1928,6 +2062,16 @@ for (const stage of taskStages) {
 $('#task-phase-filter').addEventListener('change', renderTasks);
 $('#task-search').addEventListener('input', renderTasks);
 $('#task-status-filter').addEventListener('change', renderTasks);
+$('#history-clear-button').addEventListener('click', openHistoryDialog);
+$('#history-scope').addEventListener('change', loadHistoryPreview);
+$('#history-confirm').addEventListener('click', executeHistoryClear);
+$('#history-cancel').addEventListener('click', () => $('#history-dialog').close());
+$('#history-dialog').addEventListener('close', () => {
+  pendingHistory = null;
+});
+$('#history-dialog').addEventListener('cancel', (event) => {
+  if ($('#history-scope').disabled) event.preventDefault();
+});
 $('#dialog-close').addEventListener('click', () => $('#task-dialog').close());
 $('#task-dialog').addEventListener('close', () => clearTimeout(startAvailabilityTimer));
 $('#dialog-refresh').addEventListener('click', () => openTask($('#task-dialog').dataset.taskId));

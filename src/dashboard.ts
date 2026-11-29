@@ -1,6 +1,6 @@
 import { randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import { TASK_STATUSES, type QuotaFlowConfig, type Task } from './domain';
-import { MAX_ATTEMPTS_PER_TASK, type TaskStore } from './store';
+import { dashboardHistoryClearedEvent, MAX_ATTEMPTS_PER_TASK, type TaskStore } from './store';
 import { dashboardCss, dashboardHtml, dashboardJs } from './dashboard-assets';
 import { dashboardTaskPhase } from './dashboard-workflow';
 import { planGitHubActions, type GitHubGateRecord } from './github';
@@ -232,7 +232,7 @@ function sanitizedConfig(config: QuotaFlowConfig) {
 
 function overview(store: TaskStore, config: QuotaFlowConfig, repository?: string) {
   const safeConfig = sanitizedConfig(config);
-  const tasks = store.listTasks()
+  const tasks = store.listTasks(undefined, { includeCleared: false })
     .filter((task) => !repository || repositoryForTask(config, task) === repository);
   const gates = store.listRecentGitHubGates(200)
     .filter((gate) => !repository || gate.repository === repository);
@@ -367,6 +367,7 @@ function eventStream(
           if (scanned.length === 0) return;
           cursor = scanned.at(-1)!.id;
           const rows = scanned
+            .filter((event) => !event.taskHistoryCleared || event.kind === dashboardHistoryClearedEvent)
             .filter((event) => !repository || repositoryForPath(config, event.taskRepoPath) === repository);
           if (rows.length === 0) return;
           const totalIds = rows.map((event) => event.id);
@@ -378,7 +379,7 @@ function eventStream(
             taskStatus: event.taskStatus,
             repository: repositoryForPath(config, event.taskRepoPath),
             repoPath: event.taskRepoPath,
-            task: (() => {
+            task: event.taskHistoryCleared ? null : (() => {
               let task = tasks.get(event.taskId);
               if (!task) {
                 task = taskSummary(store, store.getTask(event.taskId), config);
@@ -456,19 +457,17 @@ function sessionResponse(
     expiresAt: session.expiresAt,
     actor: 'local-dashboard',
     actions,
+    historyClear: true,
     githubActions,
     githubRepositories,
   }, 200, setCookie);
 }
 
-async function dashboardTaskAction(
-  store: TaskStore,
-  config: QuotaFlowConfig,
+async function dashboardWriteBody(
   request: Request,
   url: URL,
   sessions: DashboardSessions,
-  workerStarter: DashboardWorkerStarter | undefined,
-): Promise<Response> {
+): Promise<Record<string, unknown> | Response> {
   if (request.headers.get('origin') !== url.origin) return json({ error: 'origin_rejected' }, 403);
   const session = sessions.get(cookies(request).get(sessionCookie) ?? null);
   if (!session) return json({ error: 'session_required' }, 401);
@@ -479,14 +478,61 @@ async function dashboardTaskAction(
   }
   const bodyText = await request.text();
   if (bodyText.length > 4096) return json({ error: 'payload_too_large' }, 413);
-  let body: Record<string, unknown>;
   try {
     const parsed = JSON.parse(bodyText) as unknown;
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error();
-    body = parsed as Record<string, unknown>;
+    return parsed as Record<string, unknown>;
   } catch {
     return json({ error: 'invalid_json' }, 400);
   }
+}
+
+async function dashboardTaskHistory(
+  store: TaskStore,
+  config: QuotaFlowConfig,
+  request: Request,
+  url: URL,
+  sessions: DashboardSessions,
+): Promise<Response> {
+  if (request.method !== 'GET' && request.method !== 'POST') return json({ error: 'method_not_allowed' }, 405);
+  const preview = request.method === 'GET';
+  const input: Record<string, unknown> | Response = preview ? {
+    scope: url.searchParams.get('scope') ?? 'cancelled',
+    repository: url.searchParams.get('repository'),
+  } : await dashboardWriteBody(request, url, sessions);
+  if (input instanceof Response) return input;
+  const { scope, repository } = input;
+  if ((scope !== 'cancelled' && scope !== 'completed' && scope !== 'all')
+    || (repository !== null && (typeof repository !== 'string' || !repository.trim() || repository.length > 1024
+      || /[\x00-\x1f\x7f]/.test(repository)))) {
+    return json({ error: 'invalid_history_scope' }, 400);
+  }
+  const query = { scope, repository } as const;
+  const matchesRepository = (path: string) => repository === null || repositoryForPath(config, path) === repository;
+  if (preview) return json(store.previewDashboardHistory(query, matchesRepository));
+
+  if (typeof input.requestId !== 'string' || !dashboardRequestIdPattern.test(input.requestId)) {
+    return json({ error: 'invalid_request_id' }, 400);
+  }
+  if (typeof input.previewToken !== 'string' || !/^[0-9a-f]{64}$/.test(input.previewToken)) {
+    return json({ error: 'confirmation_rejected' }, 403);
+  }
+  const result = store.clearDashboardHistory(query, matchesRepository, {
+    actor: 'local-dashboard', requestId: input.requestId, previewToken: input.previewToken,
+  });
+  return json(result, 'error' in result ? 409 : 200);
+}
+
+async function dashboardTaskAction(
+  store: TaskStore,
+  config: QuotaFlowConfig,
+  request: Request,
+  url: URL,
+  sessions: DashboardSessions,
+  workerStarter: DashboardWorkerStarter | undefined,
+): Promise<Response> {
+  const body = await dashboardWriteBody(request, url, sessions);
+  if (body instanceof Response) return body;
   const match = /^\/api\/tasks\/([^/]+)\/actions$/.exec(url.pathname);
   if (!match) return json({ error: 'not_found' }, 404);
   let taskId: string;
@@ -583,24 +629,8 @@ async function dashboardGitHubAction(
   sessions: DashboardSessions,
   handler: DashboardGitHubActionHandler | undefined,
 ): Promise<Response> {
-  if (request.headers.get('origin') !== url.origin) return json({ error: 'origin_rejected' }, 403);
-  const session = sessions.get(cookies(request).get(sessionCookie) ?? null);
-  if (!session) return json({ error: 'session_required' }, 401);
-  const csrf = request.headers.get('x-quotaflow-csrf');
-  if (!csrf || !sameSecret(session.csrfToken, csrf)) return json({ error: 'csrf_rejected' }, 403);
-  if (!request.headers.get('content-type')?.toLowerCase().startsWith('application/json')) {
-    return json({ error: 'content_type_required' }, 415);
-  }
-  const bodyText = await request.text();
-  if (bodyText.length > 4096) return json({ error: 'payload_too_large' }, 413);
-  let body: Record<string, unknown>;
-  try {
-    const parsed = JSON.parse(bodyText) as unknown;
-    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error();
-    body = parsed as Record<string, unknown>;
-  } catch {
-    return json({ error: 'invalid_json' }, 400);
-  }
+  const body = await dashboardWriteBody(request, url, sessions);
+  if (body instanceof Response) return body;
   if (!handler) return json({ error: 'github_action_unavailable' }, 503);
   const action = body.action;
   if (action !== 'approve' && action !== 'merge') {
@@ -669,6 +699,7 @@ function dashboardHandler(
     : [];
   const route = async function route(request: Request): Promise<Response> {
     const url = new URL(request.url);
+    if (url.pathname === '/api/task-history') return dashboardTaskHistory(store, config, request, url, sessions);
     if (request.method === 'POST' && url.pathname === '/api/github/actions') {
       return dashboardGitHubAction(request, url, sessions, githubActionHandler);
     }
@@ -705,7 +736,7 @@ function dashboardHandler(
         return json({ error: 'invalid_status' }, 400);
       }
       const repository = repositoryFilter(url);
-      const items = store.listTasks(status as typeof TASK_STATUSES[number] | undefined)
+      const items = store.listTasks(status as typeof TASK_STATUSES[number] | undefined, { includeCleared: false })
         .filter((task) => !repository || repositoryForTask(config, task) === repository)
         .slice()
         .sort((left, right) => right.updatedAt - left.updatedAt)
