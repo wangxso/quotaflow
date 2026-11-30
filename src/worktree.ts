@@ -1,9 +1,12 @@
-import { spawnSync } from 'node:child_process';
+import { execFile, spawnSync } from 'node:child_process';
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
+import { promisify } from 'node:util';
 
-function git(cwd: string, args: string[], index?: string): string {
+const runGit = promisify(execFile);
+
+function gitEnvironment(index?: string): Record<string, string> {
   const env: Record<string, string> = {};
   for (const [key, value] of Object.entries(process.env)) {
     if (value !== undefined && !key.startsWith('GIT_')) env[key] = value;
@@ -11,14 +14,22 @@ function git(cwd: string, args: string[], index?: string): string {
   env.GIT_CONFIG_NOSYSTEM = '1';
   env.GIT_CONFIG_GLOBAL = process.platform === 'win32' ? 'NUL' : '/dev/null';
   if (index) env.GIT_INDEX_FILE = index;
-  const result = spawnSync('git', [
+  return env;
+}
+
+function gitArguments(cwd: string, args: string[]): string[] {
+  return [
     '-c', 'core.autocrlf=false',
     '-c', 'user.name=QuotaFlow',
     '-c', 'user.email=phase1@localhost',
     '-C', cwd,
     ...args,
-  ], {
-    env,
+  ];
+}
+
+function git(cwd: string, args: string[], index?: string): string {
+  const result = spawnSync('git', gitArguments(cwd, args), {
+    env: gitEnvironment(index),
     encoding: 'utf8',
     windowsHide: true,
   });
@@ -45,15 +56,30 @@ export function currentCommit(repoPath: string): string | null {
   return gitOrNull(resolve(repoPath), ['rev-parse', 'HEAD']);
 }
 
-export function fetchGitHubCommits(repoPath: string, remote: string, revisions: string[]): void {
+export function checkpointChanges(repoPath: string, revision: string): { text: string; truncated: boolean } {
+  if (!/^[0-9a-f]{40}$/i.test(revision)) throw new Error('Invalid checkpoint revision');
+  const options = ['show', '--format=', '--no-ext-diff', '--no-textconv', '--no-color'];
+  const patch = gitOrNull(resolve(repoPath), [...options, '--stat', '--patch', revision, '--']);
+  const text = patch ?? git(resolve(repoPath), [...options, '--stat', revision, '--']);
+  const limit = 65_536;
+  return { text: text.slice(0, limit), truncated: patch === null || text.length > limit };
+}
+
+export async function fetchGitHubCommits(repoPath: string, remote: string, revisions: string[]): Promise<void> {
   const repo = resolve(repoPath);
   if (!/^[A-Za-z0-9._-]+$/.test(remote) || remote.startsWith('-')) {
     throw new Error(`Invalid Git remote name ${remote}`);
   }
-  for (const revision of new Set(revisions)) {
+  const unique = [...new Set(revisions)];
+  for (const revision of unique) {
     if (!/^[0-9a-f]{40}$/i.test(revision)) throw new Error(`Invalid Git commit ${revision}`);
-    if (commitExists(repo, revision)) continue;
-    git(repo, ['fetch', '--no-tags', remote, revision]);
+  }
+  const missing = unique.filter((revision) => !commitExists(repo, revision));
+  if (!missing.length) return;
+  await runGit('git', gitArguments(repo, ['fetch', '--no-tags', '--no-write-fetch-head', remote, ...missing]), {
+    env: { ...gitEnvironment(), GIT_TERMINAL_PROMPT: '0' }, timeout: 45_000, maxBuffer: 65_536, windowsHide: true,
+  });
+  for (const revision of missing) {
     if (!commitExists(repo, revision)) throw new Error(`Fetched commit ${revision} is not available`);
   }
 }

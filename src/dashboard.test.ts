@@ -5,6 +5,8 @@ import { join } from 'node:path';
 import { openDatabase } from './db';
 import type { QuotaFlowConfig } from './domain';
 import { startDashboardServer } from './dashboard';
+import { planGitHubActions, type GitHubPullSnapshot } from './github';
+import { taskIdForGitHubAction } from './github-materialize';
 import { TaskStore } from './store';
 
 function config(): QuotaFlowConfig {
@@ -109,7 +111,14 @@ test('dashboard serves a guarded local API, SSE and combined filters', async () 
     expect(page.status).toBe(200);
     expect(page.headers.get('content-security-policy')).toContain("script-src 'self'");
     const pageHtml = await page.text();
-    expect(pageHtml).toContain('QuotaFlow Control Plane');
+    expect(pageHtml).toContain('<html lang="zh-CN">');
+    expect(pageHtml).toContain('<title>QuotaFlow 工作台</title>');
+    expect(pageHtml).toContain('<span>合并门禁</span>');
+    expect(pageHtml).toContain('协调智能体');
+    expect(pageHtml).toContain('工作流状态');
+    expect(pageHtml).toContain('id="task-phase-filter"');
+    expect(pageHtml).toContain('清除历史记录');
+    expect(pageHtml).toContain('全部执行通道');
     expect(pageHtml).toContain('最近任务');
     expect(pageHtml).toContain('id="time-filter"');
     expect(pageHtml).toContain('id="task-lane-filter"');
@@ -124,7 +133,10 @@ test('dashboard serves a guarded local API, SSE and combined filters', async () 
     expect(script.headers.get('content-type')).toContain('text/javascript');
     const scriptText = await script.text();
     expect(scriptText).toContain("$('#sidebar-recents')");
-    expect(scriptText).toContain("detailBlock('Worker runs'");
+    expect(scriptText).toContain("detailBlock('执行记录'");
+    expect(scriptText).toContain('"waiting_quota":"等待额度"');
+    expect(scriptText).toContain('"independent_review_missing":"缺少独立审查"');
+    expect(scriptText).toContain('"dashboard_worker_exited":"执行进程已退出"');
     expect(scriptText).toContain('quotaflow.dashboard.time');
     expect(scriptText).toContain('quotaflow.dashboard.lane');
     expect(scriptText).toContain('quotaflow.dashboard.review');
@@ -138,7 +150,7 @@ test('dashboard serves a guarded local API, SSE and combined filters', async () 
       status: 'ok',
       readOnly: false,
       writeActions: ['cancel', 'retry', 'start'],
-      githubActions: ['approve', 'merge'],
+      githubActions: ['approve', 'merge', 'ready'],
       githubRepositories: ['owner/other', 'owner/repo'],
     }));
 
@@ -221,7 +233,7 @@ test('dashboard serves a guarded local API, SSE and combined filters', async () 
     const invalidLimit = await fetch(new URL('/api/github?limit=bad', server.url));
     expect(invalidLimit.status).toBe(400);
     expect(await invalidLimit.json()).toEqual({ error: 'invalid_query' });
-    const method = await fetch(new URL('/api/tasks', server.url), { method: 'POST' });
+    const method = await fetch(new URL('/api/tasks', server.url), { method: 'PUT' });
     expect(method.status).toBe(405);
 
     const sessionResponse = await fetch(new URL('/api/session', server.url));
@@ -232,7 +244,7 @@ test('dashboard serves a guarded local API, SSE and combined filters', async () 
     const session = await sessionResponse.json() as { csrfToken: string };
     expect(session.csrfToken).toHaveLength(64);
     expect((session as { actions: string[] }).actions).toEqual(['cancel', 'retry', 'start']);
-    expect((session as { githubActions: string[] }).githubActions).toEqual(['approve', 'merge']);
+    expect((session as { githubActions: string[] }).githubActions).toEqual(['approve', 'merge', 'ready']);
     expect((session as { githubRepositories: string[] }).githubRepositories)
       .toEqual(['owner/other', 'owner/repo']);
     const cookie = sessionCookie!.split(';')[0]!;
@@ -434,6 +446,233 @@ test('dashboard serves a guarded local API, SSE and combined filters', async () 
     server.stop(true);
     db.close();
     rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('dashboard creates worker and reviewer tasks in configured repositories without starting them', async () => {
+  const db = openDatabase(':memory:');
+  const store = new TaskStore(db);
+  const settings = config();
+  const server = startDashboardServer(store, settings, { port: 0 });
+  try {
+    const session = await fetch(new URL('/api/session', server.url));
+    const { csrfToken } = await session.json();
+    const path = new URL('/api/tasks', server.url);
+    const fields = {
+      requestId: 'create-review-fixture',
+      repository: 'owner/repo',
+      title: ' 核对改动 ',
+      prompt: '检查提交与测试结果',
+      accessMode: 'read_only',
+    };
+    const create = (body: unknown, csrf: string = csrfToken) => fetch(path, {
+      method: 'POST',
+      headers: {
+        origin: server.url.origin,
+        cookie: session.headers.get('set-cookie')!.split(';')[0]!,
+        'content-type': 'application/json',
+        'x-quotaflow-csrf': csrf,
+      },
+      body: JSON.stringify(body),
+    });
+    expect((await create(fields, '')).status).toBe(403);
+    expect((await create({ ...fields, repository: '/tmp/arbitrary' })).status).toBe(403);
+    expect((await create({ ...fields, accessMode: 'coordinator' })).status).toBe(400);
+    expect((await create({ ...fields, title: ' ' })).status).toBe(400);
+    const responses = await Promise.all([create(fields), create(fields)]);
+    expect(responses.map((response) => response.status).sort()).toEqual([200, 201]);
+    const [first, second] = await Promise.all(responses.map((response) => response.json()));
+    expect(first.task.id).toBe(second.task.id);
+    expect(first.task).toMatchObject({ title: '核对改动', repository: 'owner/repo', accessMode: 'read_only', status: 'queued' });
+    const task = store.getTask(first.task.id);
+    expect(task.workspacePath).toBe(join(settings.worktreeRoot, task.id));
+    expect(store.events(task.id)).toMatchObject([{ kind: 'task_created', detail: { source: 'dashboard' } }]);
+    const worker = await create({ ...fields, requestId: 'create-worker-fixture', accessMode: 'write' });
+    expect(worker.status).toBe(201);
+    expect((await worker.json()).task.accessMode).toBe('write');
+    expect(store.listTasks()).toHaveLength(2);
+    expect(store.activeAttempts()).toHaveLength(0);
+  } finally {
+    server.stop(true);
+    db.close();
+  }
+});
+
+test('dashboard reports actual task stages and links planned work to the same commit', async () => {
+  const db = openDatabase(':memory:');
+  const store = new TaskStore(db);
+  const settings = config();
+  const server = startDashboardServer(store, settings, { port: 0 });
+  const read = async (path: string) => {
+    const response = await fetch(new URL(path, server.url));
+    expect(response.status).toBe(200);
+    return response.json();
+  };
+  try {
+    const makeTask = (id: string) => store.createTask({
+      id, title: id, prompt: id, repoPath: settings.defaultRepo!,
+      workspacePath: join(settings.worktreeRoot, id), now: 100,
+    });
+    const task = makeTask('workflow-task');
+    const path = '/api/tasks/' + task.id;
+    expect(await read('/api/tasks')).toMatchObject({ items: [{ id: task.id, workflowPhase: 'queue' }] });
+    expect(store.reserve(task.id, [], 100)).toBeNull();
+    expect(await read(path)).toMatchObject({ workflowPhase: 'schedule', task: { status: 'waiting_quota' } });
+
+    const lane = {
+      ...settings.lanes[0]!,
+      windows: [{ key: 'test', remaining: 3, reserve: 0, observedAt: 100, resetAt: 10_000 }],
+    };
+    const first = store.reserve(task.id, [lane], 1100)!;
+    expect(await read(path)).toMatchObject({ workflowPhase: 'execute', task: { status: 'running' } });
+    store.beginCheckpoint(first.attempt.id, 'fixture', 0, 1200);
+    expect(await read(path)).toMatchObject({ workflowPhase: 'result', task: { status: 'running' } });
+    store.settle(first.attempt.id, 'a'.repeat(40), 'completed', 'fixture', 0, 1300);
+    expect(await read(path)).toMatchObject({ workflowPhase: 'result', task: { status: 'completed' } });
+
+    const blocked = makeTask('workflow-blocked');
+    const second = store.reserve(blocked.id, [lane], 1400)!;
+    store.block(blocked.id, 'process_stop_unverified', 1500, { attemptId: second.attempt.id });
+    expect(await read('/api/tasks/' + blocked.id)).toMatchObject({
+      workflowPhase: 'execute', task: { status: 'blocked' }, attempts: [{ id: second.attempt.id, stage: 'running' }],
+    });
+
+    const headSha = 'b'.repeat(40);
+    const snapshot: GitHubPullSnapshot = {
+      repository: 'owner/repo', number: 18, state: 'open', draft: false, mergeable: 'mergeable',
+      authorLogin: 'author', baseRef: 'main', headRef: 'quotaflow/fixture', baseSha: 'c'.repeat(40), headSha,
+      checks: [{ name: 'test', status: 'completed', conclusion: 'success', headSha, startedAt: null, completedAt: null }],
+      reviews: [],
+    };
+    const { gate } = store.ingestGitHubGate({ snapshot, deliveryId: 'workflow-review', eventType: 'pull_request' });
+    const action = planGitHubActions(gate.evaluation).actions[0]!;
+    expect(action.kind).toBe('independent_review');
+    const related = makeTask(taskIdForGitHubAction(action.actionKey));
+    const newerHead = 'd'.repeat(40);
+    store.ingestGitHubGate({
+      snapshot: { ...snapshot, headSha: newerHead, checks: [{ ...snapshot.checks[0]!, headSha: newerHead }] },
+      deliveryId: 'workflow-new-head', eventType: 'pull_request',
+    });
+    store.ingestGitHubGate({
+      snapshot: { ...snapshot, state: 'closed', number: 19 }, deliveryId: 'workflow-closed', eventType: 'pull_request',
+    });
+    const github = await read('/api/github');
+    expect(github.gates).toEqual(expect.arrayContaining([
+      expect.objectContaining({ pullNumber: 18, headSha, nextActions: [{ kind: 'independent_review', reasonCodes: ['independent_review_missing'], taskId: related.id }] }),
+      expect.objectContaining({ pullNumber: 18, headSha: newerHead, nextActions: [{ kind: 'independent_review', reasonCodes: ['independent_review_missing'], taskId: null }] }),
+      expect.objectContaining({ pullNumber: 19, nextActions: [] }),
+    ]));
+  } finally {
+    server.stop(true);
+    db.close();
+  }
+});
+
+test('dashboard clears only the confirmed task history and preserves execution accounting', async () => {
+  const db = openDatabase(':memory:');
+  const store = new TaskStore(db);
+  const settings = config();
+  const budget = { account: 'default', unit: 'fixture', limit: 5, reserve: 0, windowMs: 60_000, holdPerAttempt: 1 };
+  settings.budgets = [budget];
+  const server = startDashboardServer(store, settings, { port: 0 });
+  const now = Date.now();
+  const read = async (path: string) => {
+    const response = await fetch(new URL(path, server.url));
+    expect(response.status).toBe(200);
+    return response.json();
+  };
+  try {
+    const make = (id: string, repoPath = settings.defaultRepo!) => store.createTask({
+      id, title: id, repoPath, workspacePath: join(settings.worktreeRoot, id), now,
+    });
+    const cancelled = store.cancel(make('cancelled-fixture').id, now);
+    const other = store.cancel(make('other-fixture', '/tmp/quotaflow-other-repo').id, now);
+    const waiting = make('queued-fixture');
+    const completed = make('completed-fixture');
+    const lane = { ...settings.lanes[0]!, windows: [{ key: 'test', remaining: 5, reserve: 0, observedAt: now, resetAt: now + 60_000 }] };
+    const first = store.reserve(completed.id, [lane], now, [budget])!;
+    const checkpoint = 'a'.repeat(40);
+    store.settle(first.attempt.id, checkpoint, 'completed', 'fixture', 0, now);
+    const active = make('active-fixture');
+    store.reserve(active.id, [lane], now, [budget]);
+
+    const session = await fetch(new URL('/api/session', server.url));
+    const credentials = await session.json();
+    expect(credentials.historyClear).toBe(true);
+    const headers = {
+      origin: server.url.origin,
+      cookie: session.headers.get('set-cookie')!.split(';')[0]!,
+      'content-type': 'application/json',
+      'x-quotaflow-csrf': credentials.csrfToken,
+    };
+    const clear = (body: unknown, overrides?: Record<string, string>) => fetch(new URL('/api/task-history', server.url), {
+      method: 'POST', headers: { ...headers, ...overrides }, body: JSON.stringify(body),
+    });
+    const scope = { scope: 'cancelled', repository: 'owner/repo' };
+    const previewPath = '/api/task-history?' + new URLSearchParams(scope);
+    const initial = await read(previewPath);
+    expect(initial.count).toBe(1);
+    const request = { ...scope, previewToken: initial.previewToken, requestId: 'history-request-one' };
+    expect((await clear(request, { origin: 'http://other.test' })).status).toBe(403);
+    expect((await clear(request, { 'x-quotaflow-csrf': '' })).status).toBe(403);
+    expect((await clear({ ...request, previewToken: '' })).status).toBe(403);
+
+    const late = store.cancel(make('late-fixture').id, now);
+    const stale = await clear(request);
+    expect(stale.status).toBe(409);
+    expect(await stale.json()).toEqual({ error: 'history_changed' });
+    expect((await read(previewPath)).count).toBe(2);
+
+    const beforeClear = store.latestEventId();
+    const updated = { ...request, previewToken: (await read(previewPath)).previewToken };
+    const requests = [updated, { ...updated, requestId: 'history-request-two' }];
+    const results = await Promise.all(requests.map((item) => clear(item)));
+    expect(results.map((result) => result.status).sort()).toEqual([200, 409]);
+    const winner = results.findIndex((result) => result.ok);
+    expect(await results[winner]!.json()).toEqual({ count: 2, replayed: false });
+    expect(await (await clear(requests[winner]!)).json()).toEqual({ count: 2, replayed: true });
+    const reused = await clear({ ...requests[winner], scope: 'all' });
+    expect(reused.status).toBe(409);
+    expect(await reused.json()).toEqual({ error: 'history_request_conflict' });
+    expect((await read(previewPath)).count).toBe(0);
+    expect((await read('/api/tasks?status=cancelled')).items.map((task: { id: string }) => task.id)).toEqual([other.id]);
+    expect(store.events(cancelled.id).filter((event) => event.kind === 'dashboard_history_cleared')).toHaveLength(1);
+    expect(store.getTask(late.id).status).toBe('cancelled');
+
+    store.recordDashboardWorkerEvent({ taskId: cancelled.id, requestId: 'fixture-worker', outcome: 'exited', exitCode: 0, now });
+    const events = await fetch(new URL('/api/events/stream?cursor=' + beforeClear, server.url));
+    const reader = events.body!.getReader();
+    let stream = '';
+    try {
+      while (!stream.includes('event: events')) {
+        const chunk = await reader.read();
+        if (chunk.done) break;
+        stream += new TextDecoder().decode(chunk.value);
+      }
+    } finally {
+      await reader.cancel();
+    }
+    expect(stream).toContain('"kind":"dashboard_history_cleared"');
+    expect(stream).toContain('"task":null');
+    expect(stream).not.toContain('dashboard_worker_exited');
+
+    const budgetBefore = store.budgetStatus([budget], now);
+    const attemptBefore = store.attempts(completed.id);
+    const all = await read('/api/task-history?scope=all');
+    expect(all.count).toBe(2);
+    expect(await (await clear({ scope: 'all', repository: null, previewToken: all.previewToken, requestId: 'history-finished' })).json())
+      .toEqual({ count: 2, replayed: false });
+    const visible = (await read('/api/tasks')).items.map((task: { id: string }) => task.id).sort();
+    expect(visible).toEqual([active.id, waiting.id]);
+    const overview = await read('/api/overview');
+    expect(overview.tasks).toMatchObject({ total: 2, activeAttempts: 1, byStatus: { completed: 0, cancelled: 0 } });
+    expect(overview.recentEvents.every((event: { taskId: string }) => visible.includes(event.taskId))).toBe(true);
+    expect(store.getTask(completed.id).checkpoint).toBe(checkpoint);
+    expect(store.attempts(completed.id)).toEqual(attemptBefore);
+    expect(store.budgetStatus([budget], now)).toEqual(budgetBefore);
+  } finally {
+    server.stop(true);
+    db.close();
   }
 });
 

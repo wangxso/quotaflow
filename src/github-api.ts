@@ -21,6 +21,24 @@ export interface GitHubApiOptions {
 
 type JsonObject = Record<string, unknown>;
 
+export class GitHubApiError extends Error {
+  constructor(readonly status: number, message: string) {
+    super(message);
+  }
+}
+
+export interface GitHubPullDetails {
+  title: string;
+  state: 'open' | 'closed';
+  draft: boolean;
+  merged: boolean;
+  headRef: string;
+  baseRef: string;
+  headRepository: string | null;
+  headSha: string;
+  baseSha: string;
+}
+
 function object(value: unknown, label: string): JsonObject {
   if (!value || typeof value !== 'object' || Array.isArray(value)) {
     throw new Error(`${label} must be an object`);
@@ -75,16 +93,12 @@ async function responseJson(response: Response, url: URL): Promise<unknown> {
     } catch {
       // Keep the status-only error when GitHub does not return a JSON message.
     }
-    throw new Error(`GitHub API GET ${url.pathname} failed (${response.status})${detail}`);
+    throw new GitHubApiError(response.status, `GitHub API GET ${url.pathname} failed (${response.status})${detail}`);
   }
   return response.json();
 }
 
-export async function fetchGitHubPullSnapshot(
-  repository: string,
-  pullNumber: number,
-  options: GitHubApiOptions = {},
-): Promise<GitHubPullSnapshot> {
+function pullPath(repository: string, pullNumber: number): string {
   if (!/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repository)) {
     throw new Error('GitHub repository must use the owner/name form');
   }
@@ -95,15 +109,13 @@ export async function fetchGitHubPullSnapshot(
   if (!Number.isInteger(pullNumber) || pullNumber <= 0) {
     throw new Error('GitHub pull number must be a positive integer');
   }
+  return `/repos/${repository}/pulls/${pullNumber}`;
+}
 
+function githubGet(options: GitHubApiOptions) {
   const api = apiUrl(options.apiUrl);
   const root = api.toString().replace(/\/+$/, '');
   const fetcher = options.fetcher ?? fetch;
-  const mergeableAttempts = options.mergeableAttempts ?? 3;
-  if (!Number.isInteger(mergeableAttempts) || mergeableAttempts < 1 || mergeableAttempts > 5) {
-    throw new Error('GitHub mergeable attempts must be an integer between 1 and 5');
-  }
-  const sleep = options.sleep ?? ((milliseconds: number) => Bun.sleep(milliseconds));
   const headers: Record<string, string> = {
     Accept: 'application/vnd.github+json',
     'User-Agent': 'quotaflow',
@@ -111,7 +123,7 @@ export async function fetchGitHubPullSnapshot(
   };
   if (options.token) headers.Authorization = `Bearer ${options.token}`;
 
-  const get = async (path: string): Promise<unknown> => {
+  return async (path: string): Promise<unknown> => {
     const url = new URL(`${root}${path}`);
     const response = await fetcher(url, {
       headers,
@@ -120,10 +132,56 @@ export async function fetchGitHubPullSnapshot(
     });
     return responseJson(response, url);
   };
+}
+
+export async function fetchGitHubPullDetails(
+  repository: string,
+  pullNumber: number,
+  options: GitHubApiOptions = {},
+): Promise<GitHubPullDetails> {
+  const path = pullPath(repository, pullNumber);
+  const pull = object(await githubGet(options)(path), 'GitHub pull response');
+  const head = object(pull.head, 'GitHub pull response.head');
+  const base = object(pull.base, 'GitHub pull response.base');
+  const baseRepo = object(base.repo, 'GitHub pull response.base.repo');
+  if (pull.number !== pullNumber || optionalText(baseRepo.full_name)?.toLowerCase() !== repository.toLowerCase()) {
+    throw new Error('GitHub pull response does not match the requested pull');
+  }
+  const { state, draft } = pull;
+  if ((state !== 'open' && state !== 'closed') || typeof draft !== 'boolean') {
+    throw new Error('GitHub pull response has an invalid state');
+  }
+  const headSha = text(head.sha, 'GitHub pull response.head.sha').toLowerCase();
+  const baseSha = text(base.sha, 'GitHub pull response.base.sha').toLowerCase();
+  if (![headSha, baseSha].every((sha) => /^[0-9a-f]{40}$/.test(sha))) {
+    throw new Error('GitHub pull response has an invalid commit SHA');
+  }
+  const headRepo = head.repo == null ? null : object(head.repo, 'GitHub pull response.head.repo');
+  return {
+    title: text(pull.title, 'GitHub pull response.title'), state, draft, merged: pull.merged === true,
+    headRef: text(head.ref, 'GitHub pull response.head.ref'),
+    baseRef: text(base.ref, 'GitHub pull response.base.ref'),
+    headRepository: optionalText(headRepo?.full_name)?.toLowerCase() ?? null,
+    headSha, baseSha,
+  };
+}
+
+export async function fetchGitHubPullSnapshot(
+  repository: string,
+  pullNumber: number,
+  options: GitHubApiOptions = {},
+): Promise<GitHubPullSnapshot> {
+  const path = pullPath(repository, pullNumber);
+  const get = githubGet(options);
+  const mergeableAttempts = options.mergeableAttempts ?? 3;
+  if (!Number.isInteger(mergeableAttempts) || mergeableAttempts < 1 || mergeableAttempts > 5) {
+    throw new Error('GitHub mergeable attempts must be an integer between 1 and 5');
+  }
+  const sleep = options.sleep ?? ((milliseconds: number) => Bun.sleep(milliseconds));
 
   let pull: JsonObject | undefined;
   for (let attempt = 1; attempt <= mergeableAttempts; attempt += 1) {
-    pull = object(await get(`/repos/${repository}/pulls/${pullNumber}`), 'GitHub pull response');
+    pull = object(await get(path), 'GitHub pull response');
     if (typeof pull.mergeable === 'boolean' || typeof pull.mergeable === 'string') break;
     if (attempt < mergeableAttempts) await sleep(attempt * 500);
   }

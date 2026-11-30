@@ -4,7 +4,7 @@ import { randomUUID } from 'node:crypto';
 import { closeSync, mkdirSync, openSync, readFileSync, statSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { loadConfig } from './config';
+import { createConfigReader, loadConfig, runtimeConfigReader } from './config';
 import { agentForLane } from './agent-factory';
 import { openDatabase } from './db';
 import {
@@ -12,8 +12,10 @@ import {
   inspectDatabaseBackup,
   restoreDatabaseBackup,
 } from './backup';
-import { TASK_STATUSES, type TaskStatus } from './domain';
+import { TASK_STATUSES, type QuotaFlowConfig, type TaskStatus } from './domain';
+import { readMagpieQuotas } from './magpie-quota';
 import { reserveNext } from './scheduler';
+import { lanesForRole } from './task-routing';
 import { TaskStore } from './store';
 import { runOnce } from './worker';
 import { recoverInterruptedAttempts } from './recovery';
@@ -27,14 +29,16 @@ import {
   planGitHubActions,
   verifyGitHubWebhookSignature,
 } from './github';
-import { fetchGitHubPullSnapshot } from './github-api';
+import { fetchGitHubPullDetails, fetchGitHubPullSnapshot } from './github-api';
 import { GitHubAppTokenProvider } from './github-app-auth';
 import { triageGitHubChecks } from './github-ci';
 import { runGitHubCiReruns } from './github-ci-rerun';
-import { startGitHubWebhookServer } from './github-webhook-server';
+import { startGitHubWebhookServer, type GitHubWebhookWorkflowOptions } from './github-webhook-server';
 import { materializeGitHubWebhookActions } from './github-webhook-actions';
 import { materializeGitHubActions } from './github-materialize';
 import { startDashboardServer } from './dashboard';
+import { localDashboardPublisher, localGitHubCli, localGitHubToken } from './dashboard-publish';
+import { createDashboardSettings } from './dashboard-settings';
 import {
   DashboardGitHubWriteError,
   executeDashboardGitHubAction,
@@ -120,6 +124,7 @@ async function main() {
       database: config.database,
       worktreeRoot: config.worktreeRoot,
       allowedProviders: config.routing.allowedProviders,
+      roleLanes: config.routing.roleLanes ?? {},
       routedModelApproval: config.routing.routedModelApproval ?? null,
       githubWebhook: config.githubWebhook ?? null,
       githubApproval: config.githubApproval ?? { allowBotApprovals: false },
@@ -259,7 +264,9 @@ async function main() {
     }
 
     if (scope === 'queue' && action === 'next') {
-      const reservation = reserveNext(store, config.lanes, Date.now(), config.budgets);
+      const magpieQuotas = await readMagpieQuotas(config.lanes);
+      const reservation = reserveNext(store, (task) => lanesForRole(config, store.roleForTask(task)),
+        Date.now(), config.budgets, magpieQuotas);
       console.log(JSON.stringify(reservation ?? { status: 'idle' }, null, 2));
       return;
     }
@@ -286,75 +293,85 @@ async function main() {
       const portText = option(rest, '--port') ?? '8788';
       const port = Number(portText);
       if (rest.length > 0) throw new Error(`Unexpected dashboard arguments: ${rest.join(' ')}`);
-      if (!Number.isInteger(port) || port < 1 || port > 65535) {
-        throw new Error('--port must be an integer between 1 and 65535');
+      if (!Number.isInteger(port) || port < 0 || port > 65535) {
+        throw new Error('--port must be an integer between 0 and 65535');
       }
       const absoluteConfigPath = resolve(configPath);
-      const cliEntrypoint = fileURLToPath(import.meta.url);
+      const workerCommand = Bun.isStandaloneExecutable
+        ? [process.execPath]
+        : [process.execPath, fileURLToPath(import.meta.url)];
       const workerLogDirectory = join(dirname(config.database), 'dashboard-workers');
-      const githubWritesEnabled = Boolean(
-        githubAppTokens
-        && config.githubApproval?.allowBotApprovals
-        && (config.githubProjects?.length ?? 0) > 0,
-      );
+      const workflows = new AbortController();
       const server = startDashboardServer(store, config, {
         host,
         port,
         workerLogDirectory,
-        ...(githubWritesEnabled ? {
-          githubActionHandler: async (input) => {
-            const project = config.githubProjects?.find((candidate) =>
-              candidate.repository.toLowerCase() === input.repository);
-            if (!project) {
-              throw new DashboardGitHubWriteError(
-                'repository_not_configured',
-                `GitHub writes are not configured for ${input.repository}`,
-                403,
-              );
-            }
-            const token = await githubAppTokens!.getToken();
-            return executeDashboardGitHubAction(input, {
-              store,
-              token,
-              ...(config.githubApp?.apiUrl ? { apiUrl: config.githubApp.apiUrl } : {}),
-              policy: {
-                ...(config.githubWebhook?.requiredChecks
-                  ? { requiredChecks: config.githubWebhook.requiredChecks }
-                  : {}),
-                requiredApprovals: 1,
-                allowBotApprovals: true,
+        workflowSignal: workflows.signal,
+        settings: createDashboardSettings(absoluteConfigPath, config),
+        configure: (current) => {
+          const app = current.githubApp;
+          const tokenProvider = app && current.githubProjects?.length ? new GitHubAppTokenProvider(app) : null;
+          const gh = tokenProvider ? null : localGitHubCli();
+          return {
+            publisher: localDashboardPublisher(store, current),
+            readPullRequest: async (repository, pullNumber) => {
+              const token = tokenProvider ? await tokenProvider.getToken() : gh ? await localGitHubToken(gh) : undefined;
+              return fetchGitHubPullDetails(repository, pullNumber, { token, apiUrl: app?.apiUrl });
+            },
+            ...(tokenProvider && current.githubApproval?.allowBotApprovals ? {
+              githubActionHandler: async (input) => {
+                const project = current.githubProjects?.find((candidate) =>
+                  candidate.repository.toLowerCase() === input.repository);
+                if (!project) {
+                  throw new DashboardGitHubWriteError(
+                    'repository_not_configured',
+                    `GitHub writes are not configured for ${input.repository}`,
+                    403,
+                  );
+                }
+                const token = await tokenProvider.getToken();
+                return executeDashboardGitHubAction(input, {
+                  store,
+                  token,
+                  ...(app?.apiUrl ? { apiUrl: app.apiUrl } : {}),
+                  policy: {
+                    requiredChecks: current.githubWebhook?.requiredChecks,
+                    requiredApprovals: 1,
+                    allowBotApprovals: true,
+                  },
+                  allowedBranchPrefixes: project.branchPrefixes,
+                  allowForks: project.allowForks ?? false,
+                });
               },
-              allowedBranchPrefixes: project.branchPrefixes,
-              allowForks: project.allowForks ?? false,
-            });
-          },
-        } : {}),
-        workerStarter: async ({ taskId, requestId }) => {
-          mkdirSync(workerLogDirectory, { recursive: true });
-          const logFd = openSync(join(workerLogDirectory, `${requestId}.log`), 'a', 0o600);
-          try {
-            const child = Bun.spawn([
-              process.execPath,
-              cliEntrypoint,
-              'worker',
-              'once',
-              '--task-id',
-              taskId,
-              '--config',
-              absoluteConfigPath,
-            ], {
-              cwd: config.defaultRepo ?? process.cwd(),
-              stdin: 'ignore',
-              stdout: logFd,
-              stderr: logFd,
-            });
-            return {
-              pid: child.pid,
-              exited: child.exited,
-            };
-          } finally {
-            closeSync(logFd);
-          }
+            } : {}),
+            workerStarter: async ({ taskId, requestId }) => {
+              const onDisk = loadConfig(absoluteConfigPath);
+              if (onDisk.database !== config.database || onDisk.worktreeRoot !== config.worktreeRoot) {
+                throw new Error('Restart the dashboard after changing storage paths.');
+              }
+              mkdirSync(workerLogDirectory, { recursive: true });
+              const logFd = openSync(join(workerLogDirectory, `${requestId}.log`), 'a', 0o600);
+              try {
+                const child = Bun.spawn([
+                  ...workerCommand,
+                  'worker',
+                  'once',
+                  '--task-id',
+                  taskId,
+                  '--config',
+                  absoluteConfigPath,
+                ], {
+                  cwd: onDisk.defaultRepo ?? process.cwd(),
+                  stdin: 'ignore',
+                  stdout: logFd,
+                  stderr: logFd,
+                });
+                return { pid: child.pid, exited: child.exited };
+              } finally {
+                closeSync(logFd);
+              }
+            },
+          };
         },
       });
       console.log(JSON.stringify({
@@ -367,6 +384,7 @@ async function main() {
         process.once('SIGTERM', resolve);
       });
       await stopped;
+      workflows.abort();
       server.stop(true);
       return;
     }
@@ -501,10 +519,7 @@ async function main() {
       const port = Number(portText);
       const path = option(rest, '--path') ?? defaults.path;
       const secretName = option(rest, '--secret-env') ?? defaults.secretEnv;
-      const fetchGate = defaults.fetchGate ?? true;
       const tokenName = defaults.tokenEnv;
-      const apiUrl = defaults.apiUrl;
-      const effectiveApiUrl = apiUrl ?? config.githubApp?.apiUrl;
       if (rest.length > 0) throw new Error(`Unexpected github serve-webhook arguments: ${rest.join(' ')}`);
       if (!Number.isInteger(port) || port < 1 || port > 65535) {
         throw new Error('--port must be an integer between 1 and 65535');
@@ -515,52 +530,53 @@ async function main() {
       if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(secretName)) throw new Error('--secret-env must name an environment variable');
       const secret = process.env[secretName];
       if (!secret) throw new Error(`GitHub webhook secret is missing from ${secretName}`);
-      const accessToken = async () =>
-        (tokenName ? process.env[tokenName] : undefined) ?? await githubAppTokens?.getToken();
-      const fetchCurrentSnapshot = async (repository: string, pullNumber: number) => {
-        const token = await accessToken();
-        return fetchGitHubPullSnapshot(repository, pullNumber, {
-          ...(token ? { token } : {}),
-          ...(effectiveApiUrl ? { apiUrl: effectiveApiUrl } : {}),
-        });
-      };
+      const currentConfig = runtimeConfigReader(createConfigReader(configPath), config);
+      let workflowConfig: QuotaFlowConfig | undefined;
+      let workflow: GitHubWebhookWorkflowOptions;
       const server = startGitHubWebhookServer({
         host,
         port,
         path,
         secret,
         store,
-        ...(fetchGate ? {
-          snapshotFetcher: fetchCurrentSnapshot,
-        } : {}),
-        gatePolicy: {
-          allowBotApprovals: Boolean(config.githubApproval?.allowBotApprovals),
-          ...(config.githubWebhook?.requiredChecks
-            ? { requiredChecks: config.githubWebhook.requiredChecks }
-            : {}),
+        workflow: () => {
+          const current = currentConfig();
+          if (current === workflowConfig) return workflow;
+          const tokens = current.githubApp ? new GitHubAppTokenProvider(current.githubApp) : undefined;
+          const effectiveApiUrl = current.githubWebhook?.apiUrl ?? current.githubApp?.apiUrl;
+          const accessToken = async () =>
+            (tokenName ? process.env[tokenName] : undefined) ?? await tokens?.getToken();
+          const fetchCurrentSnapshot = async (repository: string, pullNumber: number) => {
+            const token = await accessToken();
+            return fetchGitHubPullSnapshot(repository, pullNumber, { token, apiUrl: effectiveApiUrl });
+          };
+          workflow = {
+            ...((current.githubWebhook?.fetchGate ?? true) ? { snapshotFetcher: fetchCurrentSnapshot } : {}),
+            gatePolicy: {
+              allowBotApprovals: Boolean(current.githubApproval?.allowBotApprovals),
+              requiredChecks: current.githubWebhook?.requiredChecks,
+            },
+            actionHandler: (context) => materializeGitHubWebhookActions(store, current, context, async () => {
+              const token = await accessToken();
+              const triage = await triageGitHubChecks(context.gate.repository, context.gate, { token, apiUrl: effectiveApiUrl });
+              const project = current.githubProjects?.find((candidate) =>
+                candidate.repository === context.gate.repository);
+              const rerun = await runGitHubCiReruns({
+                store,
+                repository: context.gate.repository,
+                pullNumber: context.gate.pullNumber,
+                triage,
+                refreshSnapshot: fetchCurrentSnapshot,
+                token,
+                apiUrl: effectiveApiUrl,
+                maxPerHead: project?.maxCiRerunsPerHead,
+              });
+              return { triage, rerun };
+            }),
+          };
+          workflowConfig = current;
+          return workflow;
         },
-        actionHandler: (context) => materializeGitHubWebhookActions(store, config, context, async () => {
-          const token = await accessToken();
-          const triage = await triageGitHubChecks(context.gate.repository, context.gate, {
-            ...(token ? { token } : {}),
-            ...(effectiveApiUrl ? { apiUrl: effectiveApiUrl } : {}),
-          });
-          const project = config.githubProjects?.find((candidate) =>
-            candidate.repository === context.gate.repository);
-          const rerun = await runGitHubCiReruns({
-            store,
-            repository: context.gate.repository,
-            pullNumber: context.gate.pullNumber,
-            triage,
-            refreshSnapshot: fetchCurrentSnapshot,
-            ...(token ? { token } : {}),
-            ...(effectiveApiUrl ? { apiUrl: effectiveApiUrl } : {}),
-            ...(project?.maxCiRerunsPerHead === undefined
-              ? {}
-              : { maxPerHead: project.maxCiRerunsPerHead }),
-          });
-          return { triage, rerun };
-        }),
       });
       console.log(JSON.stringify({ listening: server.url.toString(), path, health: '/healthz' }, null, 2));
       const stopped = new Promise<void>((resolve) => {

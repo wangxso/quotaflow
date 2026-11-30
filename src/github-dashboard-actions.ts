@@ -111,7 +111,7 @@ function outcome(
 }
 
 function validateInput(input: DashboardGitHubActionInput): void {
-  if (!['approve', 'merge'].includes(input.action)) {
+  if (!['approve', 'merge', 'ready'].includes(input.action)) {
     throw new DashboardGitHubWriteError('invalid_github_action', 'Unsupported GitHub action', 400);
   }
   if (!/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(input.repository)) {
@@ -293,6 +293,39 @@ export async function executeDashboardGitHubAction(
         );
       }
       result = { reviewId, reviewState };
+    } else if (input.action === 'ready') {
+      if (snapshot.draft) {
+        const [owner, name] = repository.split('/');
+        const lookup = await githubWrite(base, '/graphql', 'POST', {
+          query: 'query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){pullRequest(number:$number){id headRefOid state isDraft}}}',
+          variables: { owner, name, number: input.pullNumber },
+        }, token, fetcher);
+        const data = lookup.body as {
+          data?: { repository?: { pullRequest?: { id?: string; headRefOid?: string; state?: string; isDraft?: boolean } } };
+        };
+        const pull = data.data?.repository?.pullRequest;
+        if (!pull?.id || pull.state !== 'OPEN' || pull.headRefOid !== input.expectedHeadSha) {
+          throw new DashboardGitHubWriteError('head_sha_changed', 'Draft pull request changed before confirmation');
+        }
+        if (typeof pull.isDraft !== 'boolean') {
+          throw new DashboardGitHubWriteError('github_ready_unconfirmed', 'GitHub did not report the draft state');
+        }
+        if (pull.isDraft) {
+          const updated = await githubWrite(base, '/graphql', 'POST', {
+            query: 'mutation($id:ID!){markPullRequestReadyForReview(input:{pullRequestId:$id}){pullRequest{headRefOid isDraft}}}',
+            variables: { id: pull.id },
+          }, token, fetcher);
+          httpStatus = updated.status;
+          const mark = updated.body as {
+            data?: { markPullRequestReadyForReview?: { pullRequest?: { headRefOid?: string; isDraft?: boolean } } };
+          };
+          const ready = mark.data?.markPullRequestReadyForReview?.pullRequest;
+          if (ready?.isDraft !== false || ready.headRefOid !== input.expectedHeadSha) {
+            throw new DashboardGitHubWriteError('github_ready_unconfirmed', 'GitHub did not confirm the draft update', 409, httpStatus);
+          }
+        }
+      }
+      result = { ready: true };
     } else {
       const evaluation = evaluateGitHubPull(snapshot, {
         ...policy,

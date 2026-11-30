@@ -119,9 +119,18 @@ static int read_process(pid_t pid, process_info *process)
   int fd = open(path, O_RDONLY | O_CLOEXEC);
   if (fd < 0) return (errno == ENOENT || errno == ESRCH) ? 0 : -1;
   char data[4096];
-  ssize_t length = read(fd, data, sizeof data - 1);
+  ssize_t length;
+  do {
+    length = read(fd, data, sizeof data - 1);
+  } while (length < 0 && errno == EINTR);
+  int error = errno;
   close(fd);
-  if (length <= 0) return (length == 0 || errno == ENOENT) ? 0 : -1;
+  if (length == 0) return 0;
+  if (length < 0) {
+    if (error == ENOENT || error == ESRCH) return 0;
+    errno = error;
+    return -1;
+  }
   data[length] = '\0';
   char *close_name = strrchr(data, ')');
   if (!close_name || close_name[1] != ' ') {
@@ -149,7 +158,8 @@ static int read_process(pid_t pid, process_info *process)
     else if (field == 22) process->start_time = strtoull(token, NULL, 10);
     if (errno) return -1;
   }
-  if (field != 22 || process->ppid <= 0 || process->pgid <= 0 || process->session <= 0) {
+  // Kernel threads can have no parent, process group, or session in /proc.
+  if (field != 22 || process->ppid < 0 || process->pgid < 0 || process->session < 0) {
     errno = EIO;
     return -1;
   }
@@ -221,8 +231,8 @@ static bool related_to_tracker(const process_info *process, const process_tracke
   for (size_t index = 0; index < tracker->count; index++) {
     const tracked_process *tracked = &tracker->entries[index];
     if (process->ppid == tracked->pid
-      || process->pgid == tracked->pgid
-      || process->session == tracked->session) return true;
+      || (tracked->pgid > 0 && process->pgid == tracked->pgid)
+      || (tracked->session > 0 && process->session == tracked->session)) return true;
   }
   return false;
 }

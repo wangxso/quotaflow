@@ -9,6 +9,8 @@
   "scripts": {
     "start": "bun run src/cli.ts",
     "test": "bun test",
-    "build": "bun build src/cli.ts --target=bun --outdir=dist"
+    "build": "bun build src/cli.ts --target=bun --outdir=dist",
+    "build:standalone": "bun run scripts/build-standalone.ts",
+    "smoke:standalone": "bun run scripts/smoke-standalone.ts"
   }
 }

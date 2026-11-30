@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import type { Database } from 'bun:sqlite';
 import type {
   Attempt,
@@ -18,6 +18,7 @@ import type {
   Reservation,
   Task,
   TaskAccessMode,
+  TaskRole,
   TaskStatus,
   UsageReport,
 } from './domain';
@@ -34,6 +35,7 @@ import {
   type GitHubGateResult,
 } from './github';
 import { usageActualModel } from './magpie-usage';
+import { magpieQuotaWaitReason, type MagpieQuotaObservations } from './magpie-quota';
 
 export const MAX_ATTEMPTS_PER_TASK = 3;
 
@@ -72,6 +74,22 @@ export interface DashboardTaskActionResult {
   replayed: boolean;
 }
 
+export const dashboardHistoryClearedEvent = 'dashboard_history_cleared';
+
+const dashboardHistoryCleared = `EXISTS (
+  SELECT 1 FROM events AS history
+  WHERE history.task_id = tasks.id AND history.kind = '${dashboardHistoryClearedEvent}'
+)`;
+
+export interface DashboardHistoryQuery {
+  scope: 'cancelled' | 'completed' | 'all';
+  repository: string | null;
+}
+
+function historyDigest(value: unknown): string {
+  return createHash('sha256').update(JSON.stringify(value)).digest('hex');
+}
+
 export interface DashboardWorkerEventInput {
   taskId: string;
   requestId: string;
@@ -82,7 +100,7 @@ export interface DashboardWorkerEventInput {
   now?: number;
 }
 
-export type DashboardGitHubActionKind = 'approve' | 'merge';
+export type DashboardGitHubActionKind = 'approve' | 'merge' | 'ready';
 
 export interface DashboardGitHubActionAuditInput {
   action: DashboardGitHubActionKind;
@@ -173,12 +191,14 @@ export interface TaskEventRecord extends EventRecord {
   taskTitle: string;
   taskStatus: TaskStatus;
   taskRepoPath: string;
+  taskHistoryCleared: boolean;
 }
 
 type TaskEventRow = EventRow & {
   task_title: string;
   task_status: TaskStatus;
   task_repo_path: string;
+  task_history_cleared: number;
 };
 
 type UsageRow = {
@@ -505,17 +525,32 @@ export class TaskStore {
     return task;
   }
 
+  roleForTask(task: Task): TaskRole {
+    if (task.accessMode === 'write') return 'worker';
+    if (/^qf-(chat|turn)-[0-9a-f]{32}$/.test(task.id) && this.db.query<{ present: number }, [string]>(`
+      SELECT 1 AS present FROM events WHERE task_id = ? AND kind = 'task_created'
+        AND json_extract(detail, '$.source') = 'workflow_chat' LIMIT 1
+    `).get(task.id)) return 'coordinator';
+    return 'reviewer';
+  }
+
   getAttempt(id: number): Attempt {
     const row = this.db.query<AttemptRow, [number]>('SELECT * FROM attempts WHERE id = ?').get(id);
     if (!row) throw new Error(`Unknown attempt ${id}`);
     return attemptFrom(row);
   }
 
-  listTasks(status?: TaskStatus): Task[] {
-    const rows = status
-      ? this.db.query<TaskRow, [TaskStatus]>('SELECT * FROM tasks WHERE status = ? ORDER BY created_at, id').all(status)
-      : this.db.query<TaskRow, []>('SELECT * FROM tasks ORDER BY created_at, id').all();
-    return rows.map(taskFrom);
+  listTasks(status?: TaskStatus, { includeCleared = true }: { includeCleared?: boolean } = {}): Task[] {
+    const filters: string[] = [];
+    const parameters: TaskStatus[] = [];
+    if (status) {
+      filters.push('status = ?');
+      parameters.push(status);
+    }
+    if (!includeCleared) filters.push(`NOT ${dashboardHistoryCleared}`);
+    const where = filters.length ? `WHERE ${filters.join(' AND ')}` : '';
+    return this.db.query<TaskRow, TaskStatus[]>(`SELECT * FROM tasks ${where} ORDER BY created_at, id`)
+      .all(...parameters).map(taskFrom);
   }
 
   listRunnable(now = Date.now()): Task[] {
@@ -582,7 +617,7 @@ export class TaskStore {
     }
     return this.db.query<TaskEventRow, [number, number]>(`
       SELECT events.*, tasks.title AS task_title, tasks.status AS task_status,
-        tasks.repo_path AS task_repo_path
+        tasks.repo_path AS task_repo_path, ${dashboardHistoryCleared} AS task_history_cleared
       FROM events
       JOIN tasks ON tasks.id = events.task_id
       WHERE events.id > ?
@@ -593,6 +628,7 @@ export class TaskStore {
       taskTitle: row.task_title,
       taskStatus: row.task_status,
       taskRepoPath: row.task_repo_path,
+      taskHistoryCleared: Boolean(row.task_history_cleared),
     }));
   }
 
@@ -895,6 +931,7 @@ export class TaskStore {
     lanes: LaneConfig[],
     now = Date.now(),
     budgets: BudgetPolicy[] = [],
+    magpieQuotas?: MagpieQuotaObservations,
   ): Reservation | null {
     return this.db.transaction(() => {
       this.#expireBudgetLeases(now);
@@ -912,61 +949,10 @@ export class TaskStore {
         return null;
       }
 
-      const filters: LaneFilter[] = [];
-      const budgetByAccount = new Map(budgets.map((budget) => [budget.account, budget]));
-      const retryTimes: number[] = [];
-      const sorted = [...lanes].sort((a, b) => b.priority - a.priority || a.id.localeCompare(b.id));
-      for (const lane of sorted) {
-        let reason = '';
-        let budget: BudgetPolicy | undefined;
-        let budgetStatus: BudgetStatus | undefined;
-        const cooldown = this.db.query<{ until_ms: number }, [string]>(
-          'SELECT until_ms FROM cooldowns WHERE account = ?',
-        ).get(lane.account);
-        if (cooldown && cooldown.until_ms > now) {
-          reason = 'cooldown';
-          retryTimes.push(cooldown.until_ms);
-        }
-
-        const active = this.db.query<{ n: number }, [string]>(
-          "SELECT count(*) AS n FROM attempts WHERE account = ? AND stage <> 'done'",
-        ).get(lane.account)!.n;
-        if (!reason && active >= lane.slots) reason = 'slots';
-
-        budget = budgetByAccount.get(lane.account);
-        if (!reason && budget) {
-          budgetStatus = this.#budgetStatus(budget, now);
-          if (budgetStatus.used + budget.holdPerAttempt > budget.limit - budget.reserve) {
-            reason = 'budget';
-            if (budgetStatus.nextExpiryAt !== null) retryTimes.push(budgetStatus.nextExpiryAt);
-          }
-        }
-
-        if (!reason && lane.windows.length === 0) reason = 'UNKNOWN';
-        if (!reason) {
-          for (const window of lane.windows) {
-            if (window.remaining === null || window.observedAt > now || !Number.isFinite(window.resetAt)) {
-              reason = 'UNKNOWN';
-              break;
-            }
-            if (window.resetAt <= now || window.resetAt <= window.observedAt) {
-              reason = 'stale';
-              break;
-            }
-            const consumed = this.db.query<{ n: number }, [string, number, number]>(
-              "SELECT count(*) AS n FROM attempts WHERE account = ? AND stage = 'done' AND ended_at >= ? AND ended_at < ?",
-            ).get(lane.account, window.observedAt, window.resetAt)!.n;
-            const available = window.remaining - consumed - active;
-            if (available - (task.critical ? 0 : window.reserve) < 1) {
-              reason = 'quota';
-              break;
-            }
-          }
-        }
-
-        filters.push({ laneId: lane.id, reason: reason || 'eligible' });
-        if (reason) continue;
-
+      const selection = this.#selectLane(task, lanes, now, budgets, magpieQuotas);
+      const { filters } = selection;
+      if (selection.match) {
+        const { lane, budget, budgetStatus } = selection.match;
         const leaseToken = randomUUID();
         const inserted = this.db.run(
           `INSERT INTO attempts
@@ -1009,15 +995,104 @@ export class TaskStore {
         return { attempt: this.activeAttempt(taskId)!, filters };
       }
 
-      const allWaitingForCooldown = filters.length > 0 && filters.every((filter) =>
-        filter.reason === 'budget' || filter.reason === 'cooldown');
-      const retryAt = allWaitingForCooldown && retryTimes.length > 0
-        ? Math.max(now + 1000, Math.min(...retryTimes))
-        : now + 1000;
+      const retryAt = selection.retryAt;
       this.#updateStatus(taskId, 'waiting_quota', retryAt, now);
       this.#event(taskId, null, 'waiting_quota', { filters, retryAt, now });
       return null;
     }).immediate();
+  }
+
+  prepareWorkflowTask(
+    taskId: string, lanes: LaneConfig[], now: number, budgets: BudgetPolicy[], magpieQuotas?: MagpieQuotaObservations,
+  ): boolean {
+    return this.db.transaction(() => {
+      const task = this.getTask(taskId);
+      if ((task.status !== 'queued' && task.status !== 'waiting_quota') || (task.nextWakeAt ?? 0) > now) return false;
+      if (this.activeAttempt(taskId)) return false;
+      if (this.attempts(taskId).length >= MAX_ATTEMPTS_PER_TASK) return true;
+      const selection = this.#selectLane(task, lanes, now, budgets, magpieQuotas);
+      if (selection.match) return true;
+      const previous = task.status === 'waiting_quota'
+        ? this.db.query<{ detail: string }, [string]>(
+          "SELECT detail FROM events WHERE task_id = ? AND kind = 'waiting_quota' ORDER BY id DESC LIMIT 1",
+        ).get(taskId)
+        : null;
+      if (previous && JSON.stringify(JSON.parse(previous.detail).filters) === JSON.stringify(selection.filters)) return false;
+      this.#updateStatus(taskId, 'waiting_quota', selection.retryAt, now);
+      this.#event(taskId, null, 'waiting_quota', { filters: selection.filters, retryAt: selection.retryAt, now });
+      return false;
+    }).immediate();
+  }
+
+  #selectLane(
+    task: Task, lanes: LaneConfig[], now: number, budgets: BudgetPolicy[], magpieQuotas?: MagpieQuotaObservations,
+  ) {
+    const filters: LaneFilter[] = [];
+    const budgetByAccount = new Map(budgets.map((budget) => [budget.account, budget]));
+    const retryTimes: number[] = [];
+    const sorted = [...lanes].sort((a, b) => b.priority - a.priority || a.id.localeCompare(b.id));
+    for (const lane of sorted) {
+      let reason = '';
+      let budget: BudgetPolicy | undefined;
+      let budgetStatus: BudgetStatus | undefined;
+      const cooldown = this.db.query<{ until_ms: number }, [string]>(
+        'SELECT until_ms FROM cooldowns WHERE account = ?',
+      ).get(lane.account);
+      if (cooldown && cooldown.until_ms > now) {
+        reason = 'cooldown';
+        retryTimes.push(cooldown.until_ms);
+      }
+
+      const active = this.db.query<{ n: number }, [string]>(
+        "SELECT count(*) AS n FROM attempts WHERE account = ? AND stage <> 'done'",
+      ).get(lane.account)!.n;
+      if (!reason && active >= lane.slots) reason = 'slots';
+
+      budget = budgetByAccount.get(lane.account);
+      if (!reason && budget) {
+        budgetStatus = this.#budgetStatus(budget, now);
+        if (budgetStatus.used + budget.holdPerAttempt > budget.limit - budget.reserve) {
+          reason = 'budget';
+          if (budgetStatus.nextExpiryAt !== null) retryTimes.push(budgetStatus.nextExpiryAt);
+        }
+      }
+
+      if (!reason && lane.magpieQuota) {
+        const reserve = task.critical ? 0 : lane.magpieQuota.reservePercent;
+        reason = magpieQuotaWaitReason(magpieQuotas?.get(lane.id), now, reserve) ?? '';
+      } else if (!reason) {
+        if (lane.windows.length === 0) reason = 'UNKNOWN';
+        for (const window of lane.windows) {
+          if (window.remaining === null || window.observedAt > now || !Number.isFinite(window.resetAt)) {
+            reason = 'UNKNOWN';
+            break;
+          }
+          if (window.resetAt <= now || window.resetAt <= window.observedAt) {
+            reason = 'stale';
+            break;
+          }
+          const consumed = this.db.query<{ n: number }, [string, number, number]>(
+            "SELECT count(*) AS n FROM attempts WHERE account = ? AND stage = 'done' AND ended_at >= ? AND ended_at < ?",
+          ).get(lane.account, window.observedAt, window.resetAt)!.n;
+          const available = window.remaining - consumed - active;
+          if (available - (task.critical ? 0 : window.reserve) < 1) {
+            reason = 'quota';
+            break;
+          }
+        }
+      }
+
+      filters.push({ laneId: lane.id, reason: reason || 'eligible' });
+      if (reason) continue;
+
+      return { filters, match: { lane, budget, budgetStatus } };
+    }
+    const allWaitingForCooldown = filters.length > 0 && filters.every((filter) =>
+      filter.reason === 'budget' || filter.reason === 'cooldown');
+    const retryAt = allWaitingForCooldown && retryTimes.length > 0
+      ? Math.max(now + 1000, Math.min(...retryTimes))
+      : now + 1000;
+    return { filters, retryAt };
   }
 
   beginCheckpoint(attemptId: number, reason: string, activeProcesses: number, now = Date.now()): boolean {
@@ -1245,6 +1320,53 @@ export class TaskStore {
     return this.db.transaction(() => this.#cancel(taskId, now)).immediate();
   }
 
+  #dashboardHistoryTargets(query: DashboardHistoryQuery, matchesRepository: (path: string) => boolean) {
+    const tasks = this.db.query<Pick<TaskRow, 'id' | 'repo_path' | 'status' | 'updated_at'>, [string, string]>(`
+      SELECT id, repo_path, status, updated_at FROM tasks
+      WHERE status IN ('cancelled', 'completed') AND (? = 'all' OR status = ?)
+        AND NOT ${dashboardHistoryCleared}
+        AND NOT EXISTS (SELECT 1 FROM attempts WHERE task_id = tasks.id AND stage <> 'done')
+      ORDER BY id
+    `).all(query.scope, query.scope).filter((task) => matchesRepository(task.repo_path));
+    const previewToken = historyDigest([query.scope, query.repository, tasks.map((task) => [task.id, task.status, task.updated_at])]);
+    return { tasks, previewToken };
+  }
+
+  previewDashboardHistory(query: DashboardHistoryQuery, matchesRepository: (path: string) => boolean) {
+    const { tasks, previewToken } = this.#dashboardHistoryTargets(query, matchesRepository);
+    return { count: tasks.length, previewToken };
+  }
+
+  clearDashboardHistory(
+    query: DashboardHistoryQuery,
+    matchesRepository: (path: string) => boolean,
+    input: { requestId: string; previewToken: string; actor: string; now?: number },
+  ) {
+    const requestHash = historyDigest([query.scope, query.repository, input.previewToken]);
+    const now = input.now ?? Date.now();
+    return this.db.transaction(() => {
+      const previous = this.db.query<{ request_hash: string; count: number }, [string, string]>(`
+        SELECT json_extract(detail, '$.requestHash') AS request_hash, count(*) AS count
+        FROM events
+        WHERE kind = ? AND json_extract(detail, '$.requestId') = ?
+        GROUP BY request_hash
+      `).get(dashboardHistoryClearedEvent, input.requestId);
+      if (previous) {
+        if (previous.request_hash !== requestHash) return { error: 'history_request_conflict' } as const;
+        return { count: previous.count, replayed: true };
+      }
+
+      const { tasks, previewToken } = this.#dashboardHistoryTargets(query, matchesRepository);
+      if (previewToken !== input.previewToken) return { error: 'history_changed' } as const;
+      for (const task of tasks) {
+        this.#event(task.id, null, dashboardHistoryClearedEvent, {
+          actor: input.actor, requestId: input.requestId, requestHash, scope: query.scope, repository: query.repository,
+        }, now);
+      }
+      return { count: tasks.length, replayed: false };
+    }).immediate();
+  }
+
   performDashboardTaskAction(input: DashboardTaskActionInput): DashboardTaskActionResult {
     const now = input.now ?? Date.now();
     if (!input.actor.trim() || input.actor.length > 200) throw new Error('Dashboard actor is invalid');
@@ -1317,6 +1439,18 @@ export class TaskStore {
       }
       throw new Error(`Unsupported dashboard action ${(input as { action?: string }).action ?? 'unknown'}`);
     }).immediate();
+  }
+
+  recordDashboardPublication(taskId: string, requestId: string, detail: Record<string, unknown>): void {
+    this.db.transaction(() => {
+      const published = this.events(taskId).some((event) =>
+        event.kind === 'dashboard_published' && event.detail.requestId === requestId);
+      if (!published) this.#event(taskId, null, 'dashboard_published', { ...detail, requestId });
+    }).immediate();
+  }
+
+  recordWorkflowConfirmation(taskId: string, detail: Record<string, unknown>): void {
+    this.#event(taskId, null, 'workflow_plan_confirmed', detail);
   }
 
   recordDashboardWorkerEvent(input: DashboardWorkerEventInput): void {

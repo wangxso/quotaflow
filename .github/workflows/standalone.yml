@@ -1,0 +1,92 @@
+name: Standalone startup
+
+on:
+  push:
+    paths:
+      - '.github/workflows/standalone.yml'
+      - 'src/**'
+      - 'poc/**'
+      - 'scripts/**'
+      - 'package.json'
+      - 'quotaflow.config.example.json'
+      - 'docs/deployment/standalone.md'
+  pull_request:
+    paths:
+      - '.github/workflows/standalone.yml'
+      - 'src/**'
+      - 'poc/**'
+      - 'scripts/**'
+      - 'package.json'
+      - 'quotaflow.config.example.json'
+      - 'docs/deployment/standalone.md'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  BUN_VERSION: '1.4.5'
+
+jobs:
+  native:
+    name: ${{ matrix.target }} startup
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: macos-arm64
+            runner: macos-15
+          - target: macos-x64
+            runner: macos-15-intel
+          - target: linux-arm64
+            runner: ubuntu-24.04-arm
+          - target: linux-x64
+            runner: ubuntu-24.04
+          - target: windows-arm64
+            runner: windows-11-arm
+          - target: windows-x64
+            runner: windows-2025
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: ${{ env.BUN_VERSION }}
+      - run: bun run build:standalone --target ${{ matrix.target }}
+      - run: bun run smoke:standalone
+      - if: runner.os == 'Windows'
+        run: bun test --timeout 20000 src/supervisor.test.ts src/backup.test.ts
+
+  wsl2:
+    name: Ubuntu on WSL2 startup
+    runs-on: windows-2025
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: ${{ env.BUN_VERSION }}
+      - run: bun run build:standalone --target linux-x64
+      - uses: Vampire/setup-wsl@4c48163d9f981914dd8caa0fc335fe19cca5bff4 # v7.2.0
+        with:
+          distribution: Ubuntu-24.04
+          wsl-version: '2'
+          use-cache: 'false'
+          additional-packages: build-essential ca-certificates curl git unzip
+      - name: Run Linux archive in WSL2
+        shell: wsl-bash {0}
+        run: |
+          set -euo pipefail
+          kernel=$(uname -r)
+          echo "$kernel"
+          [[ "${kernel,,}" == *microsoft-standard*wsl2* ]]
+          scratch=$(mktemp -d)
+          trap 'rm -rf "$scratch"' EXIT
+          curl -fsSL --retry 3 "https://github.com/oven-sh/bun/releases/download/bun-v${{ env.BUN_VERSION }}/bun-linux-x64.zip" -o "$scratch/bun.zip"
+          unzip -q "$scratch/bun.zip" -d "$scratch"
+          "$scratch/bun-linux-x64/bun" run scripts/smoke-standalone.ts dist/standalone/quotaflow-*-linux-x64.tar.gz

@@ -142,7 +142,8 @@ export function inspectDatabaseBackup(file: string): DatabaseBackupInspection {
 }
 
 function syncFile(path: string): void {
-  const fd = openSync(path, 'r');
+  // Windows FlushFileBuffers requires a writable handle.
+  const fd = openSync(path, 'r+');
   try {
     fsyncSync(fd);
   } finally {

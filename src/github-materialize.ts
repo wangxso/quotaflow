@@ -47,7 +47,7 @@ export interface GitHubPlanMaterialization {
   };
 }
 
-function taskIdFor(actionKey: string): string {
+export function taskIdForGitHubAction(actionKey: string): string {
   return `gh-${actionKey.slice(0, 32)}`;
 }
 
@@ -117,7 +117,7 @@ export function materializeGitHubActions(
       continue;
     }
 
-    const taskId = taskIdFor(action.actionKey);
+    const taskId = taskIdForGitHubAction(action.actionKey);
     const workspacePath = join(worktreeRoot, taskId);
     const existing = store.findTask(taskId);
     if (!existing && existsSync(workspacePath)) {

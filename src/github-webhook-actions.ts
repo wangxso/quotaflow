@@ -141,7 +141,7 @@ export async function materializeGitHubWebhookActions(
 
   const plan = enrichGitHubPlanWithCi(context.plan, remainingCiTriage);
   if (agentActions.length > 0) {
-    fetchGitHubCommits(project.repoPath, project.remote ?? 'origin', [
+    await fetchGitHubCommits(project.repoPath, project.remote ?? 'origin', [
       context.snapshot.headSha,
       context.snapshot.baseSha,
     ]);
